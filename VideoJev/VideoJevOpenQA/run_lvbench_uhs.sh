@@ -2,8 +2,8 @@
 # UHS (hierarchical_videosiah.py) on LVBench: VideoJev-4B zoom, then Qwen3.5-4B multiple choice.
 # Resumes if rerun with the same OUT and NPROC; use a new OUT when changing settings.
 #
-# Usage: bash VideoJevOpenQA/run_lvbench.sh                                   # all 1549 questions
-#        OUT=VideoJevOpenQA/runs/lvbench_s50 bash VideoJevOpenQA/run_lvbench.sh --sample 50
+# Usage: bash VideoJevOpenQA/run_lvbench_uhs.sh                                   # all 1549 questions
+#        OUT=VideoJevOpenQA/runs/lvbench_s50 bash VideoJevOpenQA/run_lvbench_uhs.sh --sample 50
 # Extra arguments go straight to hierarchical_videosiah.py.
 set -euo pipefail
 cd "$(dirname "$0")/.."

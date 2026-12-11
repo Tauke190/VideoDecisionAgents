@@ -1,7 +1,7 @@
 """Experiment 1 table: MCQ accuracy and cost of every evidence-acquisition method on the same questions.
 
 Columns
-  acc          Qwen3.5-4B multiple-choice accuracy (95% Wilson interval)
+  acc          System 2 (answerer) multiple-choice accuracy (95% Wilson interval)
   vs UHS       questions UHS gets right and the method gets wrong / the reverse, with the exact
                two-sided McNemar p-value (paired, same questions)
   clue hit     share of questions where at least one frame Qwen sees falls inside a clue span
@@ -89,8 +89,13 @@ def main():
                     f'{r["qwen_tokens"]:.0f} | {r["vj_calls"]:.2f} | {r["vj_frames"]:.0f} | '
                     f'{r["vj_tokens"]:.0f} | {r["seconds"]:.1f} |')
 
-    md = [f'# Experiment 1: is hierarchical refinement necessary? ({n} CG-Bench questions, one per video)\n',
-          'Same answerer (Qwen3.5-4B), MCQ prompt and greedy decoding for all methods. '
+    first = methods[names[0]]
+    bench = {'cgbench': 'CG-Bench', 'lvbench': 'LVBench'}.get(ids[0].split('/')[0], ids[0].split('/')[0]) if ids else '?'
+    videos = len({first[i]['video_path'] for i in ids})
+    answerer = ', '.join(sorted({p['settings'].get('answer_model', '?') for v in methods.values() for p in v.values()
+                                 if p.get('prediction') is not None})) or '?'
+    md = [f'# Experiment 1: is hierarchical refinement necessary? ({n} {bench} questions, {videos} videos)\n',
+          f'Same answerer ({answerer}), MCQ prompt and greedy decoding for all methods. '
           '"vs UHS" = UHS-only correct / method-only correct, exact McNemar p.\n',
           '| method | acc % [95% CI] | vs UHS | clue hit % | mIoU % | Qwen frames | Qwen tokens | '
           'VJ calls | VJ frames | VJ tokens | s / q |',

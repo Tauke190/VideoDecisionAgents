@@ -10,8 +10,8 @@
 # UHS on all 1549 LVBench questions, 4 x 48GB GPUs (one process per GPU).
 # Resubmitting resumes, as long as OUT and the GPU count stay the same.
 #
-# Usage: sbatch VideoJevOpenQA/run_lvbench.slurm
-#        OUT=VideoJevOpenQA/runs/lvbench_s20 sbatch VideoJevOpenQA/run_lvbench.slurm --sample 20   # smoke test
+# Usage: sbatch VideoJevOpenQA/run_lvbench_uhs.slurm
+#        OUT=VideoJevOpenQA/runs/lvbench_s20 sbatch VideoJevOpenQA/run_lvbench_uhs.slurm --sample 20   # smoke test
 # Extra arguments go straight to hierarchical_videosiah.py. QUESTIONS=/path/questions.jsonl overrides the data
 # (video paths are relative to that file).
 
@@ -41,7 +41,7 @@ if missing:
     sys.exit('missing videos, e.g. ' + ', '.join(missing[:5]))
 PY
 
-bash VideoJevOpenQA/run_lvbench.sh --questions "$QUESTIONS" "$@"
+bash VideoJevOpenQA/run_lvbench_uhs.sh --questions "$QUESTIONS" "$@"
 
 echo "summary: $ROOT/$OUT/summary.json"
 echo "Job finished at $(date)"

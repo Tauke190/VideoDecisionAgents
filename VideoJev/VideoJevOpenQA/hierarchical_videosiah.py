@@ -6,7 +6,7 @@ System 1 -- VideoJev-4B grounding, a fixed-depth zoom chain (every question zoom
   The next region = the smallest contiguous run of cells holding --mass of the probability: narrow when
   VideoJev is peaked, wide when it is spread out, so confidence only decides how far the region shrinks.
   Level 0 searches the whole video. --max-depth 1 = a flat scan (the Top-1 / Dense-N baselines).
-System 2 -- Qwen3.5-4B answers the multiple-choice question (greedy) from --answer-frames frames spread
+System 2 -- Qwen3-VL-8B-Instruct (--answer-model) answers the multiple-choice question (greedy) from --answer-frames frames spread
   evenly over the last region, widened around its centre to >= --min-answer-window seconds, given as one
   video with real timestamps at up to --answer-max-pixels per frame.
 
@@ -42,6 +42,15 @@ def parse_letter(text, n):
     """First standalone option letter in the reply, or None."""
     m = re.search(rf'\b([{LETTERS[:n]}])\b', text or '')
     return m.group(1) if m else None
+
+
+def lvbench_spans(reference):
+    """LVBench time_reference 'mm:ss-mm:ss' (minutes may exceed 99) -> [[a, b]] in seconds; [] if missing."""
+    m = re.fullmatch(r'(\d+):(\d+)-(\d+):(\d+)', str(reference).strip())
+    if not m:
+        return []
+    a, b = int(m[1]) * 60 + int(m[2]), int(m[3]) * 60 + int(m[4])
+    return [[float(min(a, b)), float(max(a, b))]]
 
 
 def mmss(seconds):
@@ -119,7 +128,7 @@ def main():
     parser.add_argument('--sample', type=int, help='Random sample of N questions (seeded) instead of the first --limit')
     parser.add_argument('--seed', type=int, default=0)
     parser.add_argument('--checkpoint', default='ZhuYuhan/VideoJev-4B')
-    parser.add_argument('--answer-model', default='Qwen/Qwen3.5-4B')
+    parser.add_argument('--answer-model', default='Qwen/Qwen3-VL-8B-Instruct')
     # System 1
     parser.add_argument('--frames', type=int, default=128, help='Frames at level 0 (even); halved at each deeper level')
     parser.add_argument('--max-depth', type=int, default=3, help='Grounding levels per question (level 0 included)')
@@ -160,6 +169,9 @@ def main():
 
     source = Path(args.questions)
     rows = [json.loads(l) for l in source.read_text().splitlines()]
+    official = source.parent / 'official.jsonl'  # LVBench: clue spans live in the official metadata
+    references = {str(a['uid']): a.get('time_reference') for l in official.read_text().splitlines()
+                  for a in json.loads(l)['qa']} if official.exists() else {}
     for r in rows:
         r.setdefault('question', r.get('query'))
         if 'choices' not in r and 'options' in r:  # LVBench: options 'A. text' + answer_index
@@ -167,6 +179,7 @@ def main():
             r['right_answer'] = LETTERS[r['answer_index']]
             r['answer'] = r['choices'][r['answer_index']]
             r.setdefault('sub_category', ', '.join(r.get('question_type', [])))
+            r.setdefault('spans', lvbench_spans(references.get(str(r.get('uid')))))
         r.setdefault('answer', '')
     if args.sample:
         import random
@@ -304,6 +317,10 @@ def main():
                         windows[-1][1] = max(windows[-1][1], b)
                     else:
                         windows.append([a, b])
+                windows = [[a - 1, b + 1] if b - a < 1 else [a, b] for a, b in windows]  # point clues: +-1 s
+                windows = [[max(0.0, a), min(duration, b)] for a, b in windows]
+                if not windows:  # no clue annotation (2 LVBench questions): fall back to the whole video
+                    windows = [[0.0, duration]]
                 per_window = max(2, args.answer_frames // len(windows))
             else:
                 if reuse:
