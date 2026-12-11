@@ -1,25 +1,23 @@
-"""Uncertainty-aware hierarchical sampling for open-ended VideoSIAH QA (no candidate generation).
+"""Uncertainty-aware hierarchical sampling (UHS) for multiple-choice long-video QA (CG-Bench).
 
-System 1 -- VideoJev-4B grounding, coarse to fine, ONE peak per level:
-  level 0: --frames frames uniformly over the whole video -> per-cell logits (1 cell = 2 frames).
-  Kadane (official max-likelihood segment, threshold --threshold) picks the peak segment; its
-  window = segment widened by --margin-cells cells on each side.
-  confidence = share of the total membership probability sigmoid(logit) inside that window.
-  confident  = confidence >= --conf-threshold AND peak probability >= --min-peak.
-  If not confident, re-ground on the window only (--frames frames inside it, <= --max-fps), until
-  confident, --max-depth levels, cells <= --min-cell seconds, or the window stops shrinking.
-  Never confident -> use the window of the most confident level (flagged confident=false).
-  --peaks K > 1: at the first uncertain level, also zoom into the next K-1 peaks (iterated Kadane,
-  peak probability >= --peak-min); each branch then zooms on one peak. Branches are ranked by
-  prior x confidence, prior = that peak's probability share at the level where they split.
-System 2 -- Qwen3.5-4B answers directly (greedy, short answer) from --answer-frames frames sampled
-  uniformly inside the final window at up to --answer-max-pixels per frame, with real timestamps.
+System 1 -- VideoJev-4B grounding, a fixed-depth zoom chain (every question zooms --max-depth levels):
+  level d: --frames / 2^d frames (128 -> 64 -> 32, <= --max-fps) uniformly over the current region
+           -> one membership probability sigmoid(logit) per cell (1 cell = 2 frames).
+  The next region = the smallest contiguous run of cells holding --mass of the probability: narrow when
+  VideoJev is peaked, wide when it is spread out, so confidence only decides how far the region shrinks.
+  Level 0 searches the whole video. --max-depth 1 = a flat scan (the Top-1 / Dense-N baselines).
+System 2 -- Qwen3.5-4B answers the multiple-choice question (greedy) from --answer-frames frames spread
+  evenly over the last region, widened around its centre to >= --min-answer-window seconds, given as one
+  video with real timestamps at up to --answer-max-pixels per frame.
+
+--fixed-window skips System 1 (baselines): full = uniform over the whole video, clue = over the ground-truth
+clue spans (oracle), blind = question and options only. --ground-only / --reuse split System 1 and 2 into
+separate runs (large grounding contexts fit without Qwen on the GPU).
 
 Frames are read by seeking (only the needed frames are decoded, never the whole video).
-
-Outputs in --out: predictions.jsonl (`prediction` is what the judge grades; every level's
-probabilities, windows and confidences are stored), inspect.md (per-question walk-through with a
-probability sparkline per level), summary.json. Resumes by id; torchrun shards questions over GPUs.
+Outputs in --out: predictions.jsonl (every level's probabilities and regions are stored), inspect.md
+(per-question walk-through with a probability sparkline per level), summary.json. Resumes by id;
+torchrun shards questions over GPUs.
 """
 import argparse
 from datetime import timedelta
@@ -27,28 +25,23 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import sys
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from videojev_runtime import videojev_modules  # noqa: E402
 
-PROMPTS = {
-    'phrase': '{question}\nAnswer the question directly with a short answer or phrase.',
-    'short': ('{question}\nGive a short answer in one brief sentence. Be specific: include the key details '
-              'the question asks about, such as names, colors, numbers or objects.'),
-    # CG-Bench multiple choice (option format as in VLMEvalKit)
-    'mcq': 'Question: {question}\n{options}\nAnswer with the option\'s letter from the given choices directly.',
-}
+# CG-Bench multiple choice (option format as in VLMEvalKit)
+PROMPT = 'Question: {question}\n{options}\nAnswer with the option\'s letter from the given choices directly.'
 LETTERS = 'ABCDEFGH'
+BARS = '▁▂▃▄▅▆▇█'
 
 
 def parse_letter(text, n):
     """First standalone option letter in the reply, or None."""
-    import re
     m = re.search(rf'\b([{LETTERS[:n]}])\b', text or '')
     return m.group(1) if m else None
-BARS = '▁▂▃▄▅▆▇█'
 
 
 def mmss(seconds):
@@ -103,60 +96,50 @@ def read_frames(path, times, max_edge):
     return np.stack(frames), actual
 
 
-def kadane(z):
-    best = current = float(z[0])
-    start = best_start = best_end = 0
-    for i in range(1, len(z)):
-        if current <= 0:
-            start, current = i, float(z[i])
-        else:
-            current += float(z[i])
-        if current > best:
-            best, best_start, best_end = current, start, i
-    return best_start, best_end
+def mass_interval(probs, mass):
+    """Smallest contiguous run of cells [a, b] holding >= mass of the total probability (two pointers)."""
+    target, best, j, acc = mass * sum(probs), (0, len(probs) - 1), 0, 0.
+    for i in range(len(probs)):
+        while j < len(probs) and acc < target:
+            acc += probs[j]
+            j += 1
+        if acc >= target and (j - 1 - i) < (best[1] - best[0]):
+            best = (i, j - 1)
+        acc -= probs[i]
+    return best
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('--questions', default='data/benchmarks/videosiah/questions.json')
+    parser.add_argument('--questions', default='data/benchmarks/cgbench/questions.jsonl',
+                        help='jsonl with query/question, choices, right_answer, spans, video_path (relative to it)')
     parser.add_argument('--out', required=True)
     parser.add_argument('--limit', type=int)
     parser.add_argument('--ids', help='Comma-separated question ids to run instead of the first --limit')
+    parser.add_argument('--sample', type=int, help='Random sample of N questions (seeded) instead of the first --limit')
+    parser.add_argument('--seed', type=int, default=0)
     parser.add_argument('--checkpoint', default='ZhuYuhan/VideoJev-4B')
     parser.add_argument('--answer-model', default='Qwen/Qwen3.5-4B')
     # System 1
-    parser.add_argument('--frames', type=int, default=64, help='Frames per grounding level (even)')
-    parser.add_argument('--max-fps', type=float, default=4.0, help='Sampling-rate ceiling inside short windows')
+    parser.add_argument('--frames', type=int, default=128, help='Frames at level 0 (even); halved at each deeper level')
+    parser.add_argument('--max-depth', type=int, default=3, help='Grounding levels per question (level 0 included)')
+    parser.add_argument('--mass', type=float, default=0.8, help='Probability share the next region must hold')
+    parser.add_argument('--max-fps', type=float, default=4.0, help='Sampling-rate ceiling inside short regions')
     parser.add_argument('--grounding-max-pixels', type=int, default=640 * 640, help='Per-frame cap (official 640*640)')
     parser.add_argument('--context', type=int, default=32768)
-    parser.add_argument('--threshold', type=float, default=0.25, help='Kadane threshold (official 0.25)')
-    parser.add_argument('--margin-cells', type=int, default=1)
-    parser.add_argument('--conf-threshold', type=float, default=0.8)
-    parser.add_argument('--min-peak', type=float, default=0.25, help='Peak probability also required to be confident')
-    parser.add_argument('--max-depth', type=int, default=3, help='Maximum grounding levels (level 0 included)')
-    parser.add_argument('--min-cell', type=float, default=2.0, help='Stop zooming once cells are this short (s)')
-    parser.add_argument('--peaks', type=int, default=1,
-                        help='Children per uncertain node: its top peaks, each zoomed separately (1 = a single chain)')
-    parser.add_argument('--peak-min', type=float, default=0.1, help='Probability an extra peak needs to become a child')
-    parser.add_argument('--max-nodes', type=int, default=10, help='Grounding calls per question (tree size budget)')
-    # System 2
-    parser.add_argument('--answer-frames', type=int, default=16)
-    parser.add_argument('--answer-max-pixels', type=int, default=640 * 640)
-    parser.add_argument('--max-new-tokens', type=int, default=64)
-    parser.add_argument('--prompt', choices=['phrase', 'short', 'mcq'], default='short',
-                        help='mcq = multiple choice from the row\'s `choices` (CG-Bench)')
-    parser.add_argument('--clips', action='store_true',
-                        help='Give each leaf to Qwen as its own labelled clip (start-end) instead of one joined video')
-    parser.add_argument('--pad', type=float, default=1.0, help='Widen the final window by this factor around its centre')
-    parser.add_argument('--top-leaves', type=int, default=2,
-                        help='Qwen answers from the top-K ranked leaves (score = path prior x leaf confidence)')
-    parser.add_argument('--fill-coarse', action='store_true',
-                        help='If fewer than K leaves, fill with extra peaks of the coarse level (old merge behaviour)')
-    parser.add_argument('--ground-only', action='store_true', help='Run System 1 only (no Qwen answer), e.g. for CG-Bench')
-    parser.add_argument('--sample', type=int, help='Random sample of N questions (seeded) instead of the first --limit')
-    parser.add_argument('--seed', type=int, default=0)
-    parser.add_argument('--reuse', help='predictions.jsonl of an earlier run: reuse its grounding, run System 2 only')
     parser.add_argument('--decode-max-edge', type=int, default=1280)
+    # System 2
+    parser.add_argument('--answer-frames', type=int, default=32)
+    parser.add_argument('--min-answer-window', type=float, default=30.,
+                        help='Widen the last region around its centre to at least this many seconds')
+    parser.add_argument('--answer-max-pixels', type=int, default=640 * 640)
+    parser.add_argument('--max-new-tokens', type=int, default=8)
+    # modes
+    parser.add_argument('--ground-only', action='store_true', help='Run System 1 only (no Qwen answer)')
+    parser.add_argument('--reuse', help='predictions.jsonl of a --ground-only run: reuse its grounding, run System 2 only')
+    parser.add_argument('--fixed-window', choices=['full', 'clue', 'blind'],
+                        help='Skip System 1: --answer-frames frames uniformly over the whole video (full), over the '
+                             'ground-truth clue spans (clue, oracle), or no video at all (blind, the answer-prior floor)')
     args = parser.parse_args()
     if args.frames % 2 or args.frames < 4:
         parser.error('--frames must be even and >= 4')
@@ -176,13 +159,15 @@ def main():
         dist.init_process_group('gloo', timeout=timedelta(hours=12))
 
     source = Path(args.questions)
-    if source.suffix == '.jsonl':
-        rows = [json.loads(l) for l in source.read_text().splitlines()]
-        for r in rows:
-            r.setdefault('question', r.get('query'))
-            r.setdefault('answer', '')
-    else:
-        rows = json.loads(source.read_text())
+    rows = [json.loads(l) for l in source.read_text().splitlines()]
+    for r in rows:
+        r.setdefault('question', r.get('query'))
+        if 'choices' not in r and 'options' in r:  # LVBench: options 'A. text' + answer_index
+            r['choices'] = [re.sub(r'^\s*\(?[A-H][.):]\s*', '', o) for o in r['options']]
+            r['right_answer'] = LETTERS[r['answer_index']]
+            r['answer'] = r['choices'][r['answer_index']]
+            r.setdefault('sub_category', ', '.join(r.get('question_type', [])))
+        r.setdefault('answer', '')
     if args.sample:
         import random
         rows = sorted(random.Random(args.seed).sample(rows, args.sample), key=lambda r: r['id'])
@@ -202,7 +187,7 @@ def main():
     reuse = {json.loads(l)['id']: json.loads(l) for l in open(args.reuse)} if args.reuse else None
     if reuse:
         todo = [r for r in todo if r['id'] in reuse]
-    else:
+    elif not args.fixed_window:
         vj_processor = AutoProcessor.from_pretrained(args.checkpoint, trust_remote_code=True)
         vj = AutoModel.from_pretrained(args.checkpoint, trust_remote_code=True, dtype=torch.bfloat16,
                                        device_map={'': local}, attn_implementation='flash_attention_2')
@@ -214,7 +199,6 @@ def main():
         qa = AutoModelForImageTextToText.from_pretrained(args.answer_model, dtype=torch.bfloat16,
                                                          attn_implementation='flash_attention_2',
                                                          device_map={'': local}).eval()
-    shift = math.log(args.threshold / (1 - args.threshold))
 
     def native_record(video, length, fps):
         """== processing.prepare_video after read_video, for an arbitrary uniform clip of `length` s."""
@@ -243,8 +227,10 @@ def main():
             score_bounds=bounds.tolist(), sampled_duration=length)
 
     def ground(path, start, end, query, depth):
+        """One level: score the region [start, end] and return the next region (--mass of the probability)."""
         length = end - start
-        n = max(4, min(args.frames, int(length * args.max_fps) // 2 * 2))
+        budget = args.frames // 2 ** depth // 2 * 2  # halve per level: the region is much shorter
+        n = max(4, min(budget, int(length * args.max_fps) // 2 * 2))
         fps = n / length
         clock = time.perf_counter()
         video, _ = read_frames(path, start + np.arange(n) / fps, args.decode_max_edge)
@@ -259,155 +245,93 @@ def main():
         torch.cuda.synchronize()
         ground_s = time.perf_counter() - clock
         bounds = np.asarray(record['score_bounds'])
-        lo, hi = kadane(logits - shift)
-        _, raw = temporal.decode(logits.tolist(), record['score_times'], length, args.threshold, 1,
-                                 bounds=record['score_bounds'], return_raw=True)
-        if not np.allclose(raw, [bounds[lo, 0], bounds[hi, 1]]):
-            raise AssertionError(f'Kadane mismatch with official decode: {raw} vs {bounds[lo, 0]}, {bounds[hi, 1]}')
         probs = 1 / (1 + np.exp(-logits.astype(np.float64)))
-
-        def describe(lo, hi):
-            wlo, whi = max(0, lo - args.margin_cells), min(len(probs) - 1, hi + args.margin_cells)
-            return dict(segment=[start + bounds[lo, 0], start + bounds[hi, 1]], segment_cells=[int(lo), int(hi)],
-                        window=[start + bounds[wlo, 0], start + bounds[whi, 1]], window_cells=[int(wlo), int(whi)],
-                        confidence=float(probs[wlo:whi + 1].sum() / probs.sum()), peak=float(probs[lo:hi + 1].max()))
-
-        # extra peaks: iterated Kadane outside the windows already taken
-        peaks = [describe(lo, hi)]
-        z = logits - shift
-        while len(peaks) < args.peaks:
-            z = z.copy()
-            wlo, whi = peaks[-1]['window_cells']
-            z[wlo:whi + 1] = -1e9
-            if (z > -1e9).sum() == 0:
-                break
-            extra = describe(*kadane(z))
-            if extra['peak'] < args.peak_min:
-                break
-            peaks.append(extra)
-        main = peaks[0]
+        a, b = mass_interval(probs.tolist(), args.mass)
         return dict(depth=depth, span=[start, end], frames=n, fps=fps, cell=2 / fps, grid=record['grid_thw'],
-                    **main, confident=bool(main['confidence'] >= args.conf_threshold and main['peak'] >= args.min_peak),
-                    peaks=peaks[1:], probabilities=[round(float(p), 5) for p in probs],
-                    decode_s=decode_s, ground_s=ground_s)
+                    window=[start + bounds[a, 0], start + bounds[b, 1]], window_cells=[int(a), int(b)],
+                    confidence=float(probs[a:b + 1].sum() / probs.sum()), peak=float(probs[a:b + 1].max()),
+                    probabilities=[round(float(p), 5) for p in probs], decode_s=decode_s, ground_s=ground_s)
 
-    def answer(path, windows, question, choices=None, duration=None):
+    def answer(path, windows, question, choices, per_window):
+        """Qwen's letter from per_window frames spread evenly over each window (no windows = blind)."""
+        options = '\n'.join(f'{LETTERS[i]}:{c}' for i, c in enumerate(choices))
+        text = PROMPT.format(question=question, options=options)
         windows = sorted(windows)
-        times = np.concatenate([a + (np.arange(args.answer_frames) + 0.5) * (b - a) / args.answer_frames
-                                for a, b in windows])
-        clock = time.perf_counter()
-        frames, actual = read_frames(path, times, args.decode_max_edge)
-        decode_s = time.perf_counter() - clock
-        clock = time.perf_counter()
-        # fps=1 with frame "indices" = seconds makes the processor print each frame group's real time.
-        def meta(ts):
-            return VideoMetadata(total_num_frames=len(ts), fps=1.0, frames_indices=[round(t, 2) for t in ts],
-                                 duration=float(ts[-1]) + 1)
-        options = '\n'.join(f'{LETTERS[i]}:{c}' for i, c in enumerate(choices or []))
-        text = PROMPTS[args.prompt].format(question=question, options=options)
-        if args.clips:
-            # one labelled video per leaf, so the gaps between leaves are explicit
-            k = args.answer_frames
-            videos = [frames[i * k:(i + 1) * k] for i in range(len(windows))]
-            metas = [meta(actual[i * k:(i + 1) * k]) for i in range(len(windows))]
-            total = f' of a {mmss(duration)} video' if duration else ''
-            content = [{'type': 'text', 'text': f'{len(windows)} clip(s){total}, in time order; '
-                                                'the parts of the video between clips are not shown.\n'}]
-            for i, (a, b) in enumerate(windows, 1):
-                content += [{'type': 'text', 'text': f'Clip {i} ({mmss(a)}-{mmss(b)}):'}, {'type': 'video'},
-                            {'type': 'text', 'text': '\n'}]
-        else:
-            videos, metas = [frames], [meta(actual)]
+        decode_s, actual, videos, metas, content = 0., [], None, None, []
+        if windows:
+            times = np.concatenate([a + (np.arange(per_window) + 0.5) * (b - a) / per_window for a, b in windows])
+            clock = time.perf_counter()
+            frames, actual = read_frames(path, times, args.decode_max_edge)
+            decode_s = time.perf_counter() - clock
+            # fps=1 with frame "indices" = seconds makes the processor print each frame group's real time.
+            videos = [frames]
+            metas = [VideoMetadata(total_num_frames=len(actual), fps=1.0,
+                                   frames_indices=[round(t, 2) for t in actual], duration=float(actual[-1]) + 1)]
             content = [{'type': 'video'}]
+        clock = time.perf_counter()
         content.append({'type': 'text', 'text': text})
         prompt = qa_processor.apply_chat_template([{'role': 'user', 'content': content}], tokenize=False,
                                                   add_generation_prompt=True, enable_thinking=False)
-        vp = qa_processor.video_processor
-        inputs = qa_processor(text=[prompt], videos=videos, video_metadata=metas, do_sample_frames=False,
-                              size=dict(shortest_edge=vp.size['shortest_edge'],
-                                        longest_edge=max(len(v) for v in videos) * args.answer_max_pixels),
-                              return_tensors='pt').to(qa.device)
+        if videos:
+            vp = qa_processor.video_processor
+            inputs = qa_processor(text=[prompt], videos=videos, video_metadata=metas, do_sample_frames=False,
+                                  size=dict(shortest_edge=vp.size['shortest_edge'],
+                                            longest_edge=len(actual) * args.answer_max_pixels),
+                                  return_tensors='pt').to(qa.device)
+        else:
+            inputs = qa_processor(text=[prompt], return_tensors='pt').to(qa.device)
         generated = qa.generate(**inputs, max_new_tokens=args.max_new_tokens, do_sample=False)
-        text = qa_processor.decode(generated[0, inputs['input_ids'].shape[1]:], skip_special_tokens=True).strip()
+        reply = qa_processor.decode(generated[0, inputs['input_ids'].shape[1]:], skip_special_tokens=True).strip()
         torch.cuda.synchronize()
-        return text, dict(times=[round(t, 2) for t in actual], grid=inputs['video_grid_thw'].tolist(),
-                          input_tokens=int(inputs['input_ids'].shape[1]), decode_s=decode_s,
-                          answer_s=time.perf_counter() - clock)
+        return reply, dict(times=[round(t, 2) for t in actual],
+                           grid=inputs['video_grid_thw'].tolist() if videos else [],
+                           input_tokens=int(inputs['input_ids'].shape[1]), decode_s=decode_s,
+                           answer_s=time.perf_counter() - clock)
 
     with shard.open('a') as stream, torch.inference_mode():
         for row in tqdm(todo, desc=f'GPU {rank}', unit='q', position=rank, dynamic_ncols=True):
             path = row['video_path']
             duration = reuse[row['id']]['duration'] if reuse else video_duration(path)
-
-            def expand(span, depth, branch, prior):
-                # one tree node; uncertain nodes split into their top peaks, confident nodes become leaves
-                level = ground(path, *span, row['question'], depth)
-                level.update(index=len(levels), branch=branch, prior=prior, score=prior * level['confidence'])
-                levels.append(level)
-                window = level['window']
-                stop = None
-                if level['confident']:
-                    stop = 'confident'
-                elif depth == args.max_depth - 1:
-                    stop = 'max_depth'
-                elif level['cell'] <= args.min_cell:
-                    stop = 'min_cell'
-                elif window[1] - window[0] >= 0.9 * (span[1] - span[0]):
-                    stop = 'no_narrowing'
-                elif len(levels) >= args.max_nodes:
-                    stop = 'budget'
-                if stop:
-                    leaves.append(dict(branch=branch, last=level['index'], stop=stop))
-                    return
-                # prior of a child = product of the peak shares along its path
-                for k, peak in enumerate([level, *level['peaks']]):
-                    if len(levels) >= args.max_nodes:
-                        break
-                    expand(tuple(peak['window']), depth + 1, f'{branch}.{k}', prior * peak['confidence'])
-
-            if reuse:
-                old = reuse[row['id']]
-                levels, leaves = old['levels'], old.get('leaves', old.get('branches'))
+            levels = []
+            if args.fixed_window == 'blind':
+                windows, per_window = [], 0
+            elif args.fixed_window == 'full':
+                windows, per_window = [[0.0, duration]], args.answer_frames
+            elif args.fixed_window == 'clue':  # merged clue spans; the frame budget is split evenly over them
+                windows = []
+                for a, b in sorted(row['spans']):
+                    if windows and a <= windows[-1][1]:
+                        windows[-1][1] = max(windows[-1][1], b)
+                    else:
+                        windows.append([a, b])
+                per_window = max(2, args.answer_frames // len(windows))
             else:
-                levels, leaves = [], []
-                expand((0.0, duration), 0, '0', 1.0)
-            # rank leaves: confident first, then by score
-            ranked = sorted(leaves, key=lambda b: (levels[b['last']]['confident'], levels[b['last']]['score']),
-                            reverse=True)
-            final = levels[ranked[0]['last']]
-            stop = ranked[0]['stop']
-            # widen the window around its centre, shifted back inside the video if it spills over
-            lo, hi = final['window']
-            width = min(duration, (hi - lo) * args.pad)
-            lo = min(max(0.0, (lo + hi - width) / 2), duration - width)
-            answer_window = [lo, lo + width]
-            # top-K leaves (non-overlapping), optionally filled with extra coarse peaks
-            windows = [answer_window]
-            others = [levels[b['last']]['window'] for b in ranked[1:]]
-            if args.fill_coarse:
-                others += [p['window'] for p in levels[0]['peaks']]
-            for w in others:
-                if len(windows) >= args.top_leaves:
-                    break
-                if all(w[1] <= a or w[0] >= b for a, b in windows):
-                    windows.append(w)
+                if reuse:
+                    levels = reuse[row['id']]['levels']
+                else:
+                    span = (0.0, duration)
+                    for depth in range(args.max_depth):
+                        levels.append(ground(path, *span, row['question'], depth))
+                        span = tuple(levels[-1]['window'])
+                # the last region, widened around its centre and shifted back inside the video if it spills over
+                lo, hi = levels[-1]['window']
+                width = min(duration, max(hi - lo, args.min_answer_window))
+                lo = min(max(0.0, (lo + hi - width) / 2), duration - width)
+                windows, per_window = [[lo, lo + width]], args.answer_frames
             if args.ground_only:
-                prediction, system2 = None, dict(decode_s=0.0, answer_s=0.0)
+                prediction, system2, mcq = None, dict(decode_s=0.0, answer_s=0.0), {}
             else:
-                prediction, system2 = answer(path, windows, row['question'], row.get('choices'), duration)
-            mcq = {}
-            if args.prompt == 'mcq' and prediction is not None:
+                prediction, system2 = answer(path, windows, row['question'], row['choices'], per_window)
                 letter = parse_letter(prediction, len(row['choices']))
-                mcq = dict(choices=row['choices'], right_answer=row['right_answer'], pred_letter=letter,
-                           correct=letter == row['right_answer'])
+                mcq = dict(pred_letter=letter, correct=letter == row['right_answer'])
             stream.write(json.dumps(dict(
-                id=row['id'], video_path=path, question=row['question'], answer=row['answer'], spans=row.get('spans'),
-                prediction=prediction, **mcq, sub_category=row.get('sub_category'),
-                duration=duration, confident=final['confident'], stop=stop,
-                final_depth=final['depth'], final_branch=final['branch'], final_window=final['window'], answer_window=answer_window, answer_windows=windows,
-                num_levels=len(levels), num_leaves=len(leaves),
-                grounding_frames=sum(l['frames'] for l in levels), answer_frames=args.answer_frames,
-                levels=levels, leaves=leaves, system2=system2, settings=vars(args)), ensure_ascii=False) + '\n')
+                id=row['id'], video_path=path, question=row['question'], answer=row['answer'],
+                choices=row['choices'], right_answer=row['right_answer'], spans=row.get('spans'),
+                prediction=prediction, **mcq, sub_category=row.get('sub_category'), duration=duration,
+                method=f'fixed_{args.fixed_window}' if args.fixed_window else f'uhs_depth{len(levels)}',
+                answer_windows=windows, num_levels=len(levels), grounding_frames=sum(l['frames'] for l in levels),
+                answer_frames=len(system2.get('times', [])), levels=levels, system2=system2, settings=vars(args)),
+                ensure_ascii=False) + '\n')
             stream.flush()
             torch.cuda.empty_cache()
 
@@ -428,16 +352,13 @@ def main():
 
 
 def summarize(records, out):
-    from collections import Counter
     n = len(records) or 1
+    answered = [r for r in records if r.get('correct') is not None]
     summary = dict(
         questions=len(records),
-        confident=sum(r['confident'] for r in records),
-        stop_reason=dict(Counter(r['stop'] for r in records)),
-        levels_used=dict(sorted(Counter(r['num_levels'] for r in records).items())),
-        branched=sum(r.get('num_leaves', r.get('num_branches', 1)) > 1 for r in records),
+        accuracy=round(sum(r['correct'] for r in answered) / len(answered), 4) if answered else None,
         mean_grounding_frames=round(sum(r['grounding_frames'] for r in records) / n, 1),
-        mean_final_window_s=round(sum(r['final_window'][1] - r['final_window'][0] for r in records) / n, 1),
+        mean_answer_window_s=round(sum(sum(b - a for a, b in r['answer_windows']) for r in records) / n, 1),
         mean_seconds=dict(
             decode=round(sum(sum(l['decode_s'] for l in r['levels']) + r['system2']['decode_s'] for r in records) / n, 2),
             ground=round(sum(sum(l['ground_s'] for l in r['levels']) for r in records) / n, 2),
@@ -448,32 +369,27 @@ def summarize(records, out):
 
 
 def write_inspect(records, out):
-    md = [f'# Hierarchical sampling: {len(records)} questions\n',
-          'Each level: probability sparkline over its cells (▁ low … █ high), `^` = window '
-          '(Kadane segment ± margin), `~` = extra peaks followed as separate branches. Windows are VideoJev predictions, not ground truth.\n']
+    md = [f'# UHS: {len(records)} questions\n',
+          'Each level: probability sparkline over its cells (▁ low … █ high), `^` = the next region (smallest stretch '
+          'holding the --mass share of the probability). Regions are VideoJev predictions, not ground truth.\n']
     for k, r in enumerate(records, 1):
+        windows = ', '.join(f'{mmss(a)}–{mmss(b)}' for a, b in r['answer_windows']) or 'none (blind)'
         md += [f'\n---\n\n## {k}. `{r["id"]}`: `{Path(r["video_path"]).name}` ({mmss(r["duration"])})\n',
-               f'**Q:** {r["question"]}  ', f'**GT:** {r["answer"]}  ', f'**Prediction:** {r["prediction"]}  ',
-               f'**Final window:** {mmss(r["final_window"][0])}–{mmss(r["final_window"][1])} '
-               f'({r["final_window"][1] - r["final_window"][0]:.0f} s, level {r["final_depth"]}, '
-               f'branch {r.get("final_branch", "0")}), '
-               f'confident = {r["confident"]}, stop = {r["stop"]}\n',
-               '| branch | level | span | frames | cell | segment | confidence | peak p |',
-               '|---|---|---|---|---|---|---|---|']
+               f'**Q:** {r["question"]}  ', f'**GT:** {r.get("right_answer")} {r["answer"]}  ',
+               f'**Prediction:** {r["prediction"]}  ', f'**Clue:** {r.get("spans")}  ',
+               f'**Qwen window:** {windows} ({r["answer_frames"]} frames)\n']
+        if not r['levels']:
+            continue
+        md += ['| level | span | frames | cell | region | confidence | peak p |', '|---|---|---|---|---|---|---|']
         for l in r['levels']:
-            md.append(f'| {l.get("branch", "0")} | {l["depth"]} | {mmss(l["span"][0])}–{mmss(l["span"][1])} | {l["frames"]} | {l["cell"]:.1f} s | '
-                      f'{mmss(l["segment"][0])}–{mmss(l["segment"][1])} | {l["confidence"]:.2f} | {l["peak"]:.2f} |')
+            md.append(f'| {l["depth"]} | {mmss(l["span"][0])}–{mmss(l["span"][1])} | {l["frames"]} | {l["cell"]:.1f} s | '
+                      f'{mmss(l["window"][0])}–{mmss(l["window"][1])} | {l["confidence"]:.2f} | {l["peak"]:.2f} |')
         md.append('\n```')
         for l in r['levels']:
             bars = ''.join(BARS[min(7, int(p * 8))] for p in l['probabilities'])
-            marks = [' '] * len(l['probabilities'])
-            for p in l.get('peaks', []):
-                for i in range(p['window_cells'][0], p['window_cells'][1] + 1):
-                    marks[i] = '~'
-            for i in range(l['window_cells'][0], l['window_cells'][1] + 1):
-                marks[i] = '^'
-            label = f'{l.get("branch", "0")} L{l["depth"]}'
-            md += [f'{label} {bars}', f'{" " * len(label)} {"".join(marks).rstrip()}']
+            marks = ''.join('^' if l['window_cells'][0] <= i <= l['window_cells'][1] else ' '
+                            for i in range(len(l['probabilities'])))
+            md += [f'L{l["depth"]} {bars}', f'   {marks.rstrip()}']
         md.append('```')
     (out / 'inspect.md').write_text('\n'.join(md) + '\n')
 
