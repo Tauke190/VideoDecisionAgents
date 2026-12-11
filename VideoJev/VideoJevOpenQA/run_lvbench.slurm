@@ -4,12 +4,9 @@
 #SBATCH --gres-flags=enforce-binding
 #SBATCH -p gpu
 #SBATCH -C gmem48
-#SBATCH --nodes=1
 #SBATCH --gres=gpu:4
-#SBATCH --qos=group2-2
-#SBATCH --cpus-per-gpu=8
+#SBATCH --cpus-per-gpu=6
 #SBATCH --mem=128G
-#SBATCH --time=12:00:00
 # UHS on all 1549 LVBench questions, 4 x 48GB GPUs (one process per GPU).
 # Resubmitting resumes, as long as OUT and the GPU count stay the same.
 #
