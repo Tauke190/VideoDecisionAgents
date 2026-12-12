@@ -250,12 +250,19 @@ def main():
         decode_s = time.perf_counter() - clock
         clock = time.perf_counter()
         pixels, record = native_record(video, length, fps)
+        torch.cuda.synchronize()  # GPU-only timers: vision encode and LM forward, without CPU preprocessing
+        gpu = time.perf_counter()
         features = vj.encode_video(pixels, torch.tensor([record['grid_thw']]))
+        torch.cuda.synchronize()
+        encode_s = time.perf_counter() - gpu
         (batch, _), = list(processing.prepare_query_groups(
             vj_processor, record, [dict(id='q', task='grounding', query=query)], args.context))
+        torch.cuda.synchronize()
+        gpu = time.perf_counter()
         output = vj(**batch, visual_features=features)
         logits = output.logits[0, :int(output.score_mask[0].sum())].float().cpu().numpy()
         torch.cuda.synchronize()
+        forward_s = time.perf_counter() - gpu
         ground_s = time.perf_counter() - clock
         bounds = np.asarray(record['score_bounds'])
         probs = 1 / (1 + np.exp(-logits.astype(np.float64)))
@@ -263,7 +270,8 @@ def main():
         return dict(depth=depth, span=[start, end], frames=n, fps=fps, cell=2 / fps, grid=record['grid_thw'],
                     window=[start + bounds[a, 0], start + bounds[b, 1]], window_cells=[int(a), int(b)],
                     confidence=float(probs[a:b + 1].sum() / probs.sum()), peak=float(probs[a:b + 1].max()),
-                    probabilities=[round(float(p), 5) for p in probs], decode_s=decode_s, ground_s=ground_s)
+                    probabilities=[round(float(p), 5) for p in probs], decode_s=decode_s, ground_s=ground_s,
+                    tokens=record['tokens'], encode_s=encode_s, forward_s=forward_s)
 
     def answer(path, windows, question, choices, per_window):
         """Qwen's letter from per_window frames spread evenly over each window (no windows = blind)."""
@@ -293,12 +301,16 @@ def main():
                                   return_tensors='pt').to(qa.device)
         else:
             inputs = qa_processor(text=[prompt], return_tensors='pt').to(qa.device)
+        torch.cuda.synchronize()  # GPU-only timer: Qwen generate (vision encode + prefill + decode)
+        gpu = time.perf_counter()
         generated = qa.generate(**inputs, max_new_tokens=args.max_new_tokens, do_sample=False)
-        reply = qa_processor.decode(generated[0, inputs['input_ids'].shape[1]:], skip_special_tokens=True).strip()
         torch.cuda.synchronize()
+        generate_s = time.perf_counter() - gpu
+        reply = qa_processor.decode(generated[0, inputs['input_ids'].shape[1]:], skip_special_tokens=True).strip()
         return reply, dict(times=[round(t, 2) for t in actual],
                            grid=inputs['video_grid_thw'].tolist() if videos else [],
-                           input_tokens=int(inputs['input_ids'].shape[1]), decode_s=decode_s,
+                           input_tokens=int(inputs['input_ids'].shape[1]), decode_s=decode_s, generate_s=generate_s,
+                           new_tokens=int(generated.shape[1] - inputs['input_ids'].shape[1]),
                            answer_s=time.perf_counter() - clock)
 
     with shard.open('a') as stream, torch.inference_mode():
@@ -380,6 +392,9 @@ def summarize(records, out):
             decode=round(sum(sum(l['decode_s'] for l in r['levels']) + r['system2']['decode_s'] for r in records) / n, 2),
             ground=round(sum(sum(l['ground_s'] for l in r['levels']) for r in records) / n, 2),
             answer=round(sum(r['system2']['answer_s'] for r in records) / n, 2)),
+        mean_gpu_seconds=dict(  # forward passes only (no decoding / preprocessing); older runs lack these fields
+            system1=round(sum(l.get('encode_s', 0) + l.get('forward_s', 0) for r in records for l in r['levels']) / n, 3),
+            system2=round(sum(r['system2'].get('generate_s', 0) for r in records) / n, 3)),
         predictions=str((out / 'predictions.jsonl').resolve()), inspect=str((out / 'inspect.md').resolve()))
     (out / 'summary.json').write_text(json.dumps(summary, indent=1) + '\n')
     return summary
