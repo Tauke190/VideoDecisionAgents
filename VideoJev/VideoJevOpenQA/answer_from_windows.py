@@ -11,6 +11,14 @@ option letter is the prediction. Timestamps: Qwen3-VL gets every frame's real ti
 the UHS run), Qwen2.5-VL gets the clip's frame rate (its temporal position ids), the other models get frame order
 only. --timestamps text also lists the real times in the prompt, for every model.
 
+--input images (Qwen families only) gives the frames as separate images instead of one video, so no two frames
+are merged into one temporal patch: every frame gets its own visual tokens (about twice the tokens of the video
+input). Qwen3-VL then gets each frame's real time as text right before it ('<12.5 seconds>', the label its video
+input uses); the other Qwen models get frame order only, unless --timestamps text.
+--frame-long-edge N (with --input images) gives every frame the same size, longer side exactly N px with the aspect
+ratio kept (smaller videos are upscaled), and leaves it to the processor only to round to its patch grid
+(--answer-max-pixels is not applied). N = 640 is the paper's setting: 1280x720 -> 640x360 (-> 640x352 on Qwen3-VL).
+
 Models (--model): qwen3vl-8b, qwen25vl-7b, qwen2vl-7b, llava-ov-7b, internvl3-8b, or any Hugging Face id together
 with --family {qwen3vl, qwen25vl, qwen2vl, llava-ov, internvl}.
 
@@ -58,12 +66,20 @@ def main():
                         help='Per-frame pixel cap for the Qwen models (LLaVA-OV / InternVL resize to fixed tiles)')
     parser.add_argument('--decode-max-edge', type=int, default=1280)
     parser.add_argument('--timestamps', choices=['native', 'text'], default='native')
+    parser.add_argument('--input', choices=['video', 'images'], default='video',
+                        help='Frames as one video, or as separate images (Qwen families only)')
+    parser.add_argument('--frame-long-edge', type=int,
+                        help='With --input images: resize every frame to this longer side (640 = paper), no pixel cap')
     parser.add_argument('--max-new-tokens', type=int, default=8)
     parser.add_argument('--limit', type=int)
     args = parser.parse_args()
     checkpoint, family = MODELS.get(args.model, (args.model, args.family))
     if family is None:
         parser.error('--family is required for a model outside the built-in list')
+    if args.input == 'images' and family not in ('qwen3vl', 'qwen25vl', 'qwen2vl'):
+        parser.error('--input images is only implemented for the Qwen families (LLaVA-OV / InternVL tile each image)')
+    if args.frame_long_edge and args.input != 'images':
+        parser.error('--frame-long-edge needs --input images')
 
     import numpy as np
     import torch
@@ -104,21 +120,46 @@ def main():
                           antialias=True)
         return x.clamp(0, 255).round().byte().permute(0, 2, 3, 1).numpy()
 
+    def to_long_edge(frames, edge):
+        """Resize (T, H, W, 3) uint8 frames so that max(H, W) == edge, aspect ratio kept (up- or downscaling)."""
+        _, h, w, _ = frames.shape
+        size = (round(h * edge / max(h, w)), round(w * edge / max(h, w)))
+        if size == (h, w):
+            return frames
+        x = torch.from_numpy(frames).permute(0, 3, 1, 2).float()
+        x = F.interpolate(x, size=size, mode='bilinear', antialias=True)
+        return x.clamp(0, 255).round().byte().permute(0, 2, 3, 1).numpy()
+
     def answer(row):
         times = frame_times(row, args.answer_frames)
         clock = time.perf_counter()
-        frames, actual = read_frames(row['video_path'], times, args.decode_max_edge)
+        frames, actual = read_frames(row['video_path'], times, args.frame_long_edge or args.decode_max_edge)
+        if args.frame_long_edge:
+            frames = to_long_edge(frames, args.frame_long_edge)
         decode_s = time.perf_counter() - clock
         options = '\n'.join(f'{LETTERS[i]}:{c}' for i, c in enumerate(row['choices']))
         text = PROMPT.format(question=row['question'], options=options)
         if args.timestamps == 'text':
             text = ('The video frames were taken at these times in the video: '
                     + ', '.join(mmss(t) for t in actual) + '.\n' + text)
-        messages = [{'role': 'user', 'content': [{'type': 'video'}, {'type': 'text', 'text': text}]}]
+        if args.input == 'images':
+            content = []
+            for t in actual:
+                if family == 'qwen3vl' and args.timestamps == 'native':  # == the time label of its video input
+                    content.append({'type': 'text', 'text': f'<{t:.1f} seconds>'})
+                content.append({'type': 'image'})
+        else:
+            content = [{'type': 'video'}]
+        messages = [{'role': 'user', 'content': content + [{'type': 'text', 'text': text}]}]
         prompt = processor.apply_chat_template(messages, tokenize=False, add_generation_prompt=True,
                                                enable_thinking=False)
         clock = time.perf_counter()
-        if family == 'qwen3vl':  # == hierarchical_videosiah.py: fps=1 + indices = seconds -> real times in prompt
+        if args.input == 'images':  # one image per frame, each capped at --answer-max-pixels
+            ip = processor.image_processor
+            cap = {} if args.frame_long_edge else dict(  # fixed size: the processor only rounds to its grid
+                size=dict(shortest_edge=ip.size['shortest_edge'], longest_edge=args.answer_max_pixels))
+            inputs = processor(text=[prompt], images=list(frames), return_tensors='pt', **cap)
+        elif family == 'qwen3vl':  # == hierarchical_videosiah.py: fps=1 + indices = seconds -> real times in prompt
             metadata = VideoMetadata(total_num_frames=len(actual), fps=1.0, duration=float(actual[-1]) + 1,
                                      frames_indices=[round(t, 2) for t in actual])
             vp = processor.video_processor
@@ -138,7 +179,9 @@ def main():
         generated = model.generate(**inputs, max_new_tokens=args.max_new_tokens, do_sample=False)
         reply = processor.decode(generated[0, inputs['input_ids'].shape[1]:], skip_special_tokens=True).strip()
         torch.cuda.synchronize()
-        return reply, dict(times=[round(t, 2) for t in actual], input_tokens=int(inputs['input_ids'].shape[1]),
+        return reply, dict(times=[round(t, 2) for t in actual], input=args.input, frame_size=list(frames.shape[1:3]),
+                           image_grid=inputs['image_grid_thw'].tolist()[:1] if args.input == 'images' else None,
+                           input_tokens=int(inputs['input_ids'].shape[1]),
                            decode_s=decode_s, answer_s=time.perf_counter() - clock)
 
     with shard.open('a') as stream, torch.inference_mode():
@@ -166,7 +209,7 @@ def main():
         for r in records:
             for c in filter(None, (r.get('sub_category') or '').split(', ')):
                 categories.setdefault(c, []).append(r['correct'])
-        summary = dict(model=checkpoint, questions=len(records),
+        summary = dict(model=checkpoint, input=args.input, questions=len(records),
                        accuracy=round(sum(r['correct'] for r in records) / n, 4),
                        uhs_run_accuracy=round(sum(bool(r['uhs_correct']) for r in records) / n, 4),
                        unparsed=sum(r['pred_letter'] is None for r in records),
