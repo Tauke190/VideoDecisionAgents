@@ -1,10 +1,19 @@
 """System 2 only: answer multiple-choice questions with another video LLM from a UHS run's saved windows.
 
 Reads predictions.jsonl of a hierarchical_videosiah.py run (no VideoJev is loaded) and, per question, shows the
-chosen model the frames of UHS's final window:
+chosen model frames picked from UHS's tree (--window, default hybrid; see below). With --window answer:
   default             the exact frames Qwen saw there (system2.times, re-read from the video)
   --answer-frames N   N frames spread evenly over answer_windows instead, t_i = a + (i + 0.5)(b - a) / N
                       (the same rule hierarchical_videosiah.py uses, so N = 32 reproduces the saved frames)
+  --window final      UHS's own last window (levels[-1].window), without the --min-answer-window widening;
+                      frames spread evenly over it by the same rule (--answer-frames, default 32)
+  --window hybrid     (default) one frame budget (--answer-frames, default 32) spread over the UHS tree: at every
+                      level above the last, --level-frames F (8) frames from that level's F highest-scoring cells
+                      outside the window it chose (one frame at each cell's centre), and the rest over the final
+                      interval (--local-window answer: answer_windows, final: levels[-1].window). With UHS's 3 levels:
+                      8 from depth 0 + 8 from depth 1 + 16 in the final interval. Cells overlapping the final
+                      interval are never used; if a level has too few cells left, the final interval gets the rest.
+                      Frames are shown in time order, each with its real time.
 
 Same multiple-choice prompt, option format and greedy decoding as hierarchical_videosiah.py; the reply's first
 option letter is the prediction. Timestamps: Qwen3-VL gets every frame's real time in the video natively (as in
@@ -47,12 +56,41 @@ KEEP = ['id', 'video_path', 'question', 'answer', 'choices', 'right_answer', 'sp
         'answer_windows']
 
 
-def frame_times(record, n):
-    """Saved frame times (n None) or n frames spread evenly over each answer window."""
+def windows_of(record, which):
+    """The answer windows of the UHS run, or UHS's last (unwidened) window."""
+    return [list(record['levels'][-1]['window'])] if which == 'final' else record['answer_windows']
+
+
+def hybrid_times(record, n=32, per_level=8, local='answer'):
+    """(context, local) frame times. context: per level above the last, the per_level highest-scoring cells outside
+    that level's chosen window (and outside the final interval), one frame at each cell's centre; local: the rest
+    of the n frames spread evenly over the final interval."""
+    lo, hi = windows_of(record, local)[0]
+    context = []
+    for level in record['levels'][:-1]:
+        start, cell, probs = level['span'][0], level['cell'], level['probabilities']
+        wlo, whi = level['window']
+        outside = [i for i in range(len(probs))
+                   if (start + (i + 1) * cell <= wlo or start + i * cell >= whi)
+                   and (start + (i + 1) * cell <= lo or start + i * cell >= hi)]
+        best = sorted(outside, key=lambda i: -probs[i])[:max(0, min(per_level, n - 1 - len(context)))]
+        context += [start + (i + 0.5) * cell for i in best]
+    per = n - len(context)
+    local_times = [lo + (i + 0.5) * (hi - lo) / per for i in range(per)]
+    return sorted(context), local_times
+
+
+def frame_times(record, n, which='answer', per_level=8, local='answer'):
+    """Saved frame times (n None, answer windows) or n frames spread evenly over each window (or hybrid)."""
+    if which == 'hybrid':
+        return sorted(sum(hybrid_times(record, n or 32, per_level, local), []))
+    if which == 'final':
+        n = n or 32
     if not n:
         return record['system2']['times']
-    per = max(1, n // len(record['answer_windows']))
-    return [a + (i + 0.5) * (b - a) / per for a, b in sorted(record['answer_windows']) for i in range(per)]
+    windows = windows_of(record, which)
+    per = max(1, n // len(windows))
+    return [a + (i + 0.5) * (b - a) / per for a, b in sorted(windows) for i in range(per)]
 
 
 def main():
@@ -62,6 +100,13 @@ def main():
     parser.add_argument('--family', choices=['qwen3vl', 'qwen25vl', 'qwen2vl', 'llava-ov', 'internvl'])
     parser.add_argument('--out', required=True)
     parser.add_argument('--answer-frames', type=int, help='Resample N frames over the window (default: saved frames)')
+    parser.add_argument('--window', choices=['hybrid', 'answer', 'final'], default='hybrid',
+                        help='hybrid (default): context frames from every UHS level + the final interval (see above); '
+                             'answer: the run\'s answer_windows; final: UHS\'s last window, not widened')
+    parser.add_argument('--level-frames', type=int, default=8,
+                        help='--window hybrid: frames from each level above the last (outside its chosen window)')
+    parser.add_argument('--local-window', choices=['answer', 'final'], default='answer',
+                        help='--window hybrid: the window the local frames are spread over')
     parser.add_argument('--answer-max-pixels', type=int, default=640 * 640,
                         help='Per-frame pixel cap for the Qwen models (LLaVA-OV / InternVL resize to fixed tiles)')
     parser.add_argument('--decode-max-edge', type=int, default=1280)
@@ -70,6 +115,9 @@ def main():
                         help='Frames as one video, or as separate images (Qwen families only)')
     parser.add_argument('--frame-long-edge', type=int,
                         help='With --input images: resize every frame to this longer side (640 = paper), no pixel cap')
+    parser.add_argument('--video-root', action='append', default=[],
+                        help='Folder to look in (by file name) when a saved video_path does not exist here, e.g. '
+                             'a run made on another machine; repeatable')
     parser.add_argument('--max-new-tokens', type=int, default=8)
     parser.add_argument('--limit', type=int)
     args = parser.parse_args()
@@ -96,7 +144,17 @@ def main():
         dist.init_process_group('gloo', timeout=timedelta(hours=12))
 
     rows = [json.loads(l) for l in Path(args.predictions).read_text().splitlines() if l.strip()]
-    rows = [r for r in rows if r.get('answer_windows')]
+    for r in rows:  # saved paths may come from another machine: find the same file name under --video-root
+        if not os.path.exists(r['video_path']):
+            for root in args.video_root:
+                local_path = Path(root) / Path(r['video_path']).name
+                if local_path.exists():
+                    r['video_path'] = str(local_path)
+                    break
+    missing = sorted({r['video_path'] for r in rows if not os.path.exists(r['video_path'])})
+    if missing:
+        sys.exit(f'{len(missing)} videos not found (pass --video-root), e.g. {missing[0]}')
+    rows = [r for r in rows if (r.get('levels') if args.window != 'answer' else r.get('answer_windows'))]
     if args.limit:
         rows = rows[:args.limit]
     out = Path(args.out)
@@ -131,7 +189,7 @@ def main():
         return x.clamp(0, 255).round().byte().permute(0, 2, 3, 1).numpy()
 
     def answer(row):
-        times = frame_times(row, args.answer_frames)
+        times = frame_times(row, args.answer_frames, args.window, args.level_frames, args.local_window)
         clock = time.perf_counter()
         frames, actual = read_frames(row['video_path'], times, args.frame_long_edge or args.decode_max_edge)
         if args.frame_long_edge:
@@ -184,16 +242,42 @@ def main():
                            input_tokens=int(inputs['input_ids'].shape[1]),
                            decode_s=decode_s, answer_s=time.perf_counter() - clock)
 
+    shards = [out / f'predictions_rank{r}.jsonl' for r in range(world)]
+    mine = {r['id'] for r in rows}
+
+    def finished():  # questions answered so far on all GPUs (each GPU appends to its own shard)
+        ids = set()
+        for f in shards:
+            if f.exists():
+                ids.update(json.loads(l)['id'] for l in f.read_text().splitlines() if l.strip())
+        return len(ids & mine)
+
+    bar = tqdm(total=len(rows), initial=finished(), desc=f'{args.model} ({world} GPU)', unit='q',
+               dynamic_ncols=True, smoothing=0.05, disable=rank != 0)
     with shard.open('a') as stream, torch.inference_mode():
-        for row in tqdm(todo, desc=f'GPU {rank}', unit='q', position=rank, dynamic_ncols=True):
+        for row in todo:
             reply, system2 = answer(row)
             letter = parse_letter(reply, len(row['choices']))
             record = {k: row[k] for k in KEEP if k in row}
             record.update(model=checkpoint, prediction=reply, pred_letter=letter,
                           correct=letter == row['right_answer'], uhs_correct=row.get('correct'),
                           answer_frames=len(system2['times']), system2=system2, settings=vars(args))
+            record['window'] = args.window
+            record['windows_used'] = windows_of(row, args.local_window if args.window == 'hybrid' else args.window)
+            if args.window == 'hybrid':
+                g, _ = hybrid_times(row, args.answer_frames or 32, args.level_frames, args.local_window)
+                record['context_times'] = [round(t, 2) for t in g]
             stream.write(json.dumps(record, ensure_ascii=False) + '\n')
             stream.flush()
+            if rank == 0:
+                bar.update(finished() - bar.n)
+    if rank == 0:  # keep the bar moving while the other GPUs finish their shards
+        while bar.n < len(rows):
+            time.sleep(5)
+            bar.update(finished() - bar.n)
+            if world == 1:
+                break
+        bar.close()
 
     if world > 1:
         dist.barrier()
@@ -209,7 +293,7 @@ def main():
         for r in records:
             for c in filter(None, (r.get('sub_category') or '').split(', ')):
                 categories.setdefault(c, []).append(r['correct'])
-        summary = dict(model=checkpoint, input=args.input, questions=len(records),
+        summary = dict(model=checkpoint, input=args.input, window=args.window, questions=len(records),
                        accuracy=round(sum(r['correct'] for r in records) / n, 4),
                        uhs_run_accuracy=round(sum(bool(r['uhs_correct']) for r in records) / n, 4),
                        unparsed=sum(r['pred_letter'] is None for r in records),

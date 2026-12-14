@@ -12,7 +12,9 @@ System 2 -- Qwen3-VL-8B-Instruct (--answer-model) answers the multiple-choice qu
 
 --fixed-window skips System 1 (baselines): full = uniform over the whole video, clue = over the ground-truth
 clue spans (oracle), blind = question and options only. --ground-only / --reuse split System 1 and 2 into
-separate runs (large grounding contexts fit without Qwen on the GPU).
+separate runs (large grounding contexts fit without Qwen on the GPU). --start-from takes the first levels of
+another --ground-only run with the same System 1 settings (e.g. the Dense-N flat scan as level 0 of a UHS run
+with --frames N) and grounds only the deeper levels, so both runs share the identical level 0.
 
 Frames are read by seeking (only the needed frames are decoded, never the whole video).
 Outputs in --out: predictions.jsonl (every level's probabilities and regions are stored), inspect.md
@@ -146,6 +148,9 @@ def main():
     # modes
     parser.add_argument('--ground-only', action='store_true', help='Run System 1 only (no Qwen answer)')
     parser.add_argument('--reuse', help='predictions.jsonl of a --ground-only run: reuse its grounding, run System 2 only')
+    parser.add_argument('--start-from',
+                        help='predictions.jsonl of a --ground-only run with the same System 1 settings: take its '
+                             'levels as the first levels and ground only the deeper ones')
     parser.add_argument('--fixed-window', choices=['full', 'clue', 'blind'],
                         help='Skip System 1: --answer-frames frames uniformly over the whole video (full), over the '
                              'ground-truth clue spans (clue, oracle), or no video at all (blind, the answer-prior floor)')
@@ -198,6 +203,17 @@ def main():
     todo = [r for r in rows[rank::world] if r['id'] not in done]
 
     reuse = {json.loads(l)['id']: json.loads(l) for l in open(args.reuse)} if args.reuse else None
+    start_from = {}
+    if args.start_from:
+        start_from = {json.loads(l)['id']: json.loads(l) for l in open(args.start_from) if l.strip()}
+        same = ['checkpoint', 'frames', 'context', 'mass', 'max_fps', 'grounding_max_pixels', 'decode_max_edge']
+        theirs = next(iter(start_from.values()))['settings']
+        differ = {k: (theirs.get(k), getattr(args, k)) for k in same if theirs.get(k) != getattr(args, k)}
+        if differ:
+            sys.exit(f'--start-from was grounded with other System 1 settings (theirs, ours): {differ}')
+        missing = [r['id'] for r in todo if r['id'] not in start_from]
+        if missing:
+            sys.exit(f'--start-from lacks {len(missing)} questions, e.g. {missing[0]}')
     if reuse:
         todo = [r for r in todo if r['id'] in reuse]
     elif not args.fixed_window:
@@ -316,7 +332,8 @@ def main():
     with shard.open('a') as stream, torch.inference_mode():
         for row in tqdm(todo, desc=f'GPU {rank}', unit='q', position=rank, dynamic_ncols=True):
             path = row['video_path']
-            duration = reuse[row['id']]['duration'] if reuse else video_duration(path)
+            seed = start_from.get(row['id'])
+            duration = (reuse or start_from)[row['id']]['duration'] if (reuse or seed) else video_duration(path)
             levels = []
             if args.fixed_window == 'blind':
                 windows, per_window = [], 0
@@ -338,8 +355,10 @@ def main():
                 if reuse:
                     levels = reuse[row['id']]['levels']
                 else:
-                    span = (0.0, duration)
-                    for depth in range(args.max_depth):
+                    if seed:  # shared first levels (their timings are kept: they were really spent)
+                        levels = [dict(l, reused_from=args.start_from) for l in seed['levels'][:args.max_depth]]
+                    span = tuple(levels[-1]['window']) if levels else (0.0, duration)
+                    for depth in range(len(levels), args.max_depth):
                         levels.append(ground(path, *span, row['question'], depth))
                         span = tuple(levels[-1]['window'])
                 # the last region, widened around its centre and shifted back inside the video if it spills over
