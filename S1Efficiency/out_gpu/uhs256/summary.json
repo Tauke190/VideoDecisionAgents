@@ -1,0 +1,17 @@
+{
+ "questions": 2,
+ "accuracy": null,
+ "mean_grounding_frames": 448.0,
+ "mean_answer_window_s": 54.2,
+ "mean_seconds": {
+  "decode": 27.63,
+  "ground": 25.35,
+  "answer": 0.0
+ },
+ "mean_gpu_seconds": {
+  "system1": 20.236,
+  "system2": 0.0
+ },
+ "predictions": "/home/av354855/projects/VideoDecisionAgents/S1Efficiency/out_gpu/uhs256/predictions.jsonl",
+ "inspect": "/home/av354855/projects/VideoDecisionAgents/S1Efficiency/out_gpu/uhs256/inspect.md"
+}

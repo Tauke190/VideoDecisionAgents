@@ -16,23 +16,22 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 
 def time_method(spec):
-    """Wrap module:Class.method; every call appends {'n': len(first argument), 's': seconds} (CUDA-synced)."""
-    import importlib
+    """Wrap module:func or module:Class.method; every call appends {'n': rows of its first tensor argument,
+    's': seconds} measured between CUDA syncs (so only the GPU work queued by that call is in it)."""
     import torch
-    module, qual = spec.split(':')
-    cls_name, method = qual.split('.')
-    cls = getattr(importlib.import_module(module), cls_name)
-    original, calls = getattr(cls, method), []
+    owner, name = _resolve(spec)
+    original, calls = getattr(owner, name), []
 
-    def timed(self, *args, **kwargs):
+    def timed(*args, **kwargs):
         torch.cuda.synchronize()
         start = time.perf_counter()
-        out = original(self, *args, **kwargs)
+        out = original(*args, **kwargs)
         torch.cuda.synchronize()
-        calls.append(dict(n=len(args[0]) if args and hasattr(args[0], '__len__') else None,
-                          s=round(time.perf_counter() - start, 4)))
+        first = next((x for x in list(args) + list(kwargs.values()) if torch.is_tensor(x)), None)
+        calls.append(dict(n=int(first.shape[0] * (first.shape[1] if first.dim() == 3 else 1)) if first is not None else None,
+                          s=round(time.perf_counter() - start, 5)))
         return out
-    setattr(cls, method, timed)
+    setattr(owner, name, timed)
     return calls
 
 

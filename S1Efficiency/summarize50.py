@@ -23,7 +23,20 @@ def jl(p):
 
 
 def segments(name):
-    return [s for s in json.load(open(O / f'{name}.json'))['segments'] if s['lm_calls'] > 0]
+    """Per-question segments of a run, from its stream (written as it goes, so it survives a killed process)."""
+    return [s for s in jl(O / f'{name}.json.segments.jsonl') if s['lm_calls'] > 0]
+
+
+def uhs_latency():
+    """(id -> prediction record, id -> segment) of the UHS timed run and its resumed remainder (uhs256_latency_rest)."""
+    recs, segs = {}, {}
+    for name in ('uhs256_latency', 'uhs256_latency_rest'):
+        if (O / name).exists():
+            rs = jl(O / f'{name}/predictions_rank0.jsonl')
+            ss = segments(name)
+            for r, sg in zip(rs, ss):  # segments end in processing order, like the shard lines
+                recs[num(r['id'])], segs[num(r['id'])] = r, sg
+    return recs, segs
 
 
 def num(q):
@@ -38,9 +51,7 @@ def uhs_rows():
     flops = segments('uhs256_flops')
     recs = jl(O / 'uhs256_flops/predictions_rank0.jsonl')
     assert len(flops) == len(recs), (len(flops), len(recs))
-    lat = {num(r['id']): r for r in jl(O / 'uhs256_latency/predictions_rank0.jsonl')}
-    lat_seg = dict(zip([num(r['id']) for r in jl(O / 'uhs256_latency/predictions_rank0.jsonl')],
-                       segments('uhs256_latency')))
+    lat, lat_seg = uhs_latency()
     hybrid = {num(r['id']): r for r in jl(ROOT / 'VideoJev/VideoJevOpenQA/runs/UHS_vs_DenseVideoJev/uhs256/hybrid/predictions.jsonl')}
     rows = {}
     for seg, rec in zip(flops, recs):

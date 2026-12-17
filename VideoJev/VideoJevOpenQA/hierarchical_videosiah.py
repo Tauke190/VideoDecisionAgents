@@ -7,6 +7,8 @@ System 1 -- VideoJev-4B grounding, a fixed-depth zoom chain (every question zoom
   The next region = the smallest contiguous run of cells holding --mass of the probability: narrow when
   VideoJev is peaked, wide when it is spread out, so confidence only decides how far the region shrinks.
   Level 0 searches the whole video. --max-depth 1 = a flat scan (the Top-1 / Dense-N baselines).
+  --grounding-tokens-per-frame 64,96,200 caps spatial detail before the ViT at each of three levels.
+  Counts average over each two-frame cell. The native grid can round down below the cap.
 System 2 -- Qwen3-VL-8B-Instruct (--answer-model) answers the multiple-choice question (greedy) from --answer-frames frames spread
   evenly over the last region, widened around its centre to >= --min-answer-window seconds, given as one
   video with real timestamps at up to --answer-max-pixels per frame.
@@ -121,6 +123,37 @@ def mass_interval(probs, mass):
     return best
 
 
+def grounding_caps(value, depth):
+    """Normalize a single cap or a level schedule for storage and prefix reuse."""
+    if value is None:
+        return None
+    caps = [int(item) for item in value.split(',')]
+    if len(caps) not in (1, depth) or min(caps) < 1:
+        raise ValueError('expected one positive integer or one per level')
+    return caps * depth if len(caps) == 1 else caps
+
+
+def grounding_pixel_cap(vp, n, height, width, max_pixels, token_budget):
+    """Largest native resize cap fitting the clip's post-merge visual token budget."""
+    from transformers.models.qwen3_vl.video_processing_qwen3_vl import smart_resize
+
+    factor = vp.patch_size * vp.merge_size
+    cells = math.ceil(n / vp.temporal_patch_size)
+
+    def geometry(cap):
+        h, w = smart_resize(n, height, width, temporal_factor=vp.temporal_patch_size,
+                            factor=factor, min_pixels=vp.size['shortest_edge'], max_pixels=n * cap)
+        return cells * (h // factor) * (w // factor)
+
+    low, high = max(factor ** 2, math.ceil(vp.size['shortest_edge'] / n)), max_pixels
+    if geometry(low) > token_budget:
+        raise ValueError(f'clip cannot fit {token_budget} visual tokens at minimum resolution')
+    while low < high:
+        mid = (low + high + 1) // 2
+        low, high = (mid, high) if geometry(mid) <= token_budget else (low, mid - 1)
+    return low
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--questions', default='data/benchmarks/cgbench/questions.jsonl',
@@ -141,6 +174,9 @@ def main():
     parser.add_argument('--mass', type=float, default=0.8, help='Probability share the next region must hold')
     parser.add_argument('--max-fps', type=float, default=4.0, help='Sampling-rate ceiling inside short regions')
     parser.add_argument('--grounding-max-pixels', type=int, default=640 * 640, help='Per-frame cap (official 640*640)')
+    parser.add_argument('--grounding-tokens-per-frame',
+                        help='Maximum visual tokens per decoded frame, averaged over a pair. Supply one cap '
+                             'or a comma-separated cap per level, e.g. 64,96,200. Pixel and context limits still apply.')
     parser.add_argument('--context', type=int, default=32768)
     parser.add_argument('--decode-max-edge', type=int, default=1280)
     # System 2
@@ -170,13 +206,16 @@ def main():
     if any(n % 2 or n < 4 for n in schedule):
         parser.error(f'frames per level must be even and >= 4, got {schedule}')
     args.level_frames = schedule
+    try:
+        args.grounding_tokens_per_frame = grounding_caps(args.grounding_tokens_per_frame, args.max_depth)
+    except ValueError as exc:
+        parser.error(f'--grounding-tokens-per-frame: {exc}')
 
     import numpy as np
     import torch
     import torch.distributed as dist
     from tqdm import tqdm
     from transformers import AutoModel, AutoModelForImageTextToText, AutoProcessor
-    from transformers.models.qwen3_vl.video_processing_qwen3_vl import smart_resize
     from transformers.video_utils import VideoMetadata
 
     rank, world = int(os.environ.get('RANK', 0)), int(os.environ.get('WORLD_SIZE', 1))
@@ -212,7 +251,13 @@ def main():
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     shard = out / f'predictions_rank{rank}.jsonl'
-    done = {json.loads(l)['id'] for l in shard.read_text().splitlines()} if shard.exists() else set()
+    done = set()
+    if shard.exists():
+        for line in shard.read_text().splitlines():
+            saved = json.loads(line)
+            if saved['settings'].get('grounding_tokens_per_frame') != args.grounding_tokens_per_frame:
+                sys.exit('Different --grounding-tokens-per-frame in existing predictions. Use a new --out.')
+            done.add(saved['id'])
     todo = [r for r in rows[rank::world] if r['id'] not in done]
 
     reuse = {json.loads(l)['id']: json.loads(l) for l in open(args.reuse)} if args.reuse else None
@@ -222,6 +267,11 @@ def main():
         same = ['checkpoint', 'frames', 'context', 'mass', 'max_fps', 'grounding_max_pixels', 'decode_max_edge']
         theirs = next(iter(start_from.values()))['settings']
         differ = {k: (theirs.get(k), getattr(args, k)) for k in same if theirs.get(k) != getattr(args, k)}
+        shared = min(theirs['max_depth'], args.max_depth)
+        old_caps = (theirs.get('grounding_tokens_per_frame') or [])[:shared]
+        new_caps = (args.grounding_tokens_per_frame or [])[:shared]
+        if old_caps != new_caps:
+            differ['grounding_tokens_per_frame'] = old_caps, new_caps
         if differ:
             sys.exit(f'--start-from was grounded with other System 1 settings (theirs, ours): {differ}')
         missing = [r['id'] for r in todo if r['id'] not in start_from]
@@ -242,30 +292,25 @@ def main():
                                                          attn_implementation='flash_attention_2',
                                                          device_map={'': local}).eval()
 
-    def native_record(video, length, fps):
+    def native_record(video, length, fps, depth):
         """== processing.prepare_video after read_video, for an arbitrary uniform clip of `length` s."""
         n, height, width, _ = video.shape
         vp = vj_processor.video_processor
         budget = args.context * 4 // 5
 
-        def geometry(cap):
-            h, w = smart_resize(n, height, width, temporal_factor=vp.temporal_patch_size,
-                                factor=vp.patch_size * vp.merge_size, min_pixels=vp.size['shortest_edge'],
-                                max_pixels=n * cap)
-            return (n + 1) // 2 * (h // 32) * (w // 32)
-        low, high = max(1024, math.ceil(vp.size['shortest_edge'] / n)), args.grounding_max_pixels
-        if geometry(low) > budget:
-            raise ValueError('clip cannot fit the context at minimum resolution')
-        while low < high:
-            mid = (low + high + 1) // 2
-            low, high = (mid, high) if geometry(mid) <= budget else (low, mid - 1)
+        if args.grounding_tokens_per_frame is not None:
+            budget = min(budget, n * args.grounding_tokens_per_frame[depth])
+        cap = grounding_pixel_cap(vp, n, height, width, args.grounding_max_pixels, budget)
         meta = VideoMetadata(total_num_frames=n, fps=fps, frames_indices=list(range(n)))
         native = vp(videos=[video], video_metadata=[meta], do_sample_frames=False,
-                    size=dict(shortest_edge=vp.size['shortest_edge'], longest_edge=n * low), return_tensors='pt')
+                    size=dict(shortest_edge=vp.size['shortest_edge'], longest_edge=n * cap), return_tensors='pt')
         grid = native['video_grid_thw'][0].tolist()
+        tokens = math.prod(grid) // vp.merge_size ** 2
+        if tokens > budget:
+            raise ValueError(f'processor produced {tokens} visual tokens above the {budget} token budget')
         times, bounds = temporal.pair_timeline(np.arange(n, dtype=np.float64) / fps, length)
         return native['pixel_values_videos'], dict(
-            frames=n, fps=fps, grid_thw=grid, tokens=int(np.prod(grid)) // 4, score_times=times.tolist(),
+            frames=n, fps=fps, grid_thw=grid, tokens=tokens, score_times=times.tolist(),
             score_bounds=bounds.tolist(), sampled_duration=length)
 
     def ground(path, start, end, query, depth):
@@ -278,7 +323,7 @@ def main():
         video, _ = read_frames(path, start + np.arange(n) / fps, args.decode_max_edge)
         decode_s = time.perf_counter() - clock
         clock = time.perf_counter()
-        pixels, record = native_record(video, length, fps)
+        pixels, record = native_record(video, length, fps, depth)
         torch.cuda.synchronize()  # GPU-only timers: vision encode and LM forward, without CPU preprocessing
         gpu = time.perf_counter()
         features = vj.encode_video(pixels, torch.tensor([record['grid_thw']]))
