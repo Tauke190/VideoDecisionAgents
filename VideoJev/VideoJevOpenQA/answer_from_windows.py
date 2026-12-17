@@ -13,6 +13,9 @@ chosen model frames picked from UHS's tree (--window, default hybrid; see below)
                       interval (--local-window answer: answer_windows, final: levels[-1].window). With UHS's 3 levels:
                       8 from depth 0 + 8 from depth 1 + 16 in the final interval. Cells overlapping the final
                       interval are never used; if a level has too few cells left, the final interval gets the rest.
+                      A one-level record (a flat Dense VideoJev scan) has no level above it, so its only level is
+                      the context level: pass --level-frames 16 for the matched Dense + context baseline
+                      (16 top cells outside its window + 16 in the window, the same 16/16 split as UHS).
                       Frames are shown in time order, each with its real time.
 
 Same multiple-choice prompt, option format and greedy decoding as hierarchical_videosiah.py; the reply's first
@@ -67,7 +70,8 @@ def hybrid_times(record, n=32, per_level=8, local='answer'):
     of the n frames spread evenly over the final interval."""
     lo, hi = windows_of(record, local)[0]
     context = []
-    for level in record['levels'][:-1]:
+    levels = record['levels']
+    for level in (levels[:-1] if len(levels) > 1 else levels):
         start, cell, probs = level['span'][0], level['cell'], level['probabilities']
         wlo, whi = level['window']
         outside = [i for i in range(len(probs))
@@ -104,7 +108,8 @@ def main():
                         help='hybrid (default): context frames from every UHS level + the final interval (see above); '
                              'answer: the run\'s answer_windows; final: UHS\'s last window, not widened')
     parser.add_argument('--level-frames', type=int, default=8,
-                        help='--window hybrid: frames from each level above the last (outside its chosen window)')
+                        help='--window hybrid: frames from each level above the last (outside its chosen window); '
+                             'a one-level (Dense) record takes them from its only level')
     parser.add_argument('--local-window', choices=['answer', 'final'], default='answer',
                         help='--window hybrid: the window the local frames are spread over')
     parser.add_argument('--answer-max-pixels', type=int, default=640 * 640,

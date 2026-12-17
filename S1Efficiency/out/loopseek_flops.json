@@ -1,0 +1,128 @@
+{
+ "flops": {
+  "other": {
+   "dense": 2081970426880.0,
+   "total": 2081970426880.0
+  },
+  "vision": {
+   "dense": 51329154154496.0,
+   "attention": 2080911654912.0,
+   "total": 53410065809408.0
+  },
+  "lm": {
+   "dense": 511779047345152.0,
+   "gated_deltanet": 9923589046272.0,
+   "attention": 53268284702720.0,
+   "total": 574970921094144.0
+  }
+ },
+ "total_flops": 630462957330432.0,
+ "lm_calls": 52,
+ "lm_tokens": 71696,
+ "lm_tokens_max_call": 7753,
+ "vision_calls": 9,
+ "vision_patches": 82688,
+ "vision_grids": [
+  [
+   64,
+   1024,
+   1024,
+   64
+  ],
+  [
+   32,
+   512,
+   512,
+   32
+  ],
+  [
+   32,
+   512,
+   512,
+   32
+  ],
+  [
+   64,
+   1024,
+   1024,
+   64
+  ],
+  [
+   32,
+   512,
+   512,
+   32
+  ],
+  [
+   20,
+   320,
+   320,
+   20
+  ],
+  [
+   32,
+   512,
+   512,
+   32
+  ],
+  [
+   15,
+   240,
+   240,
+   15
+  ],
+  [
+   32,
+   512,
+   512,
+   32
+  ]
+ ],
+ "attention_calls": {
+  "vision:sdpa": 7752,
+  "lm:flash_attention_2": 168,
+  "lm:jev_shared_prefix": 248
+ },
+ "peak_cuda_mem_gb": 17.48,
+ "counted": true,
+ "wall_s": 71.12,
+ "argv": [
+  "scripts/run_agent_v3.py",
+  "--name",
+  "loopseek_flops",
+  "--config",
+  "configs/default.yaml",
+  "configs/loopseek.yaml",
+  "configs/two_gpu.yaml",
+  "--manifest",
+  "lvbench_q1233",
+  "--file",
+  "target.jsonl",
+  "--checkpoint",
+  "/home/av354855/projects/VideoDecisionAgents/LoopSeek/inference/data/policy_set.json",
+  "--controller",
+  "nanojev",
+  "--localizer",
+  "nanojev",
+  "--selector",
+  "nanojev",
+  "--verifier",
+  "nanojev",
+  "--mode",
+  "greedy",
+  "--batch-questions",
+  "1",
+  "--no-resume",
+  "--set",
+  "reader.vllm.python=/home/av354855/projects/VideoDecisionAgents/LoopSeek/inference/.venv-vllm/bin/python",
+  "project.wandb_mode=disabled",
+  "reader.vllm.gpu_memory_utilization=0.90",
+  "reader.vllm.max_model_len=16384",
+  "policy.suffix_batch_max=4",
+  "policy.static_prefix_cache_max=2",
+  "policy.max_shared_tokens_per_forward=2048",
+  "paths.features_root=/home/av354855/projects/VideoDecisionAgents/S1Efficiency/out/loopseek_features_flops",
+  "paths.manifest_dir=/home/av354855/projects/VideoDecisionAgents/S1Efficiency/manifests",
+  "paths.runs_root=/home/av354855/projects/VideoDecisionAgents/S1Efficiency/out"
+ ]
+}

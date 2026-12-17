@@ -1,0 +1,67 @@
+{
+  "n": 2,
+  "accuracy": 1.0,
+  "ci95_video_bootstrap": [
+    1.0,
+    1.0
+  ],
+  "n_video_groups": 2,
+  "parse_failures": 0,
+  "accuracy_by_subset": {
+    "event understanding, entity recognition": 1.0,
+    "entity recognition": 1.0
+  },
+  "spec": {
+    "controller": "nanojev",
+    "localize": "nanojev",
+    "frame": "nanojev",
+    "verifier": "nanojev"
+  },
+  "checkpoint": "/home/av354855/projects/VideoDecisionAgents/LoopSeek/inference/data/policy_set.json",
+  "mode": "greedy",
+  "manifest": "lvbench_q1233",
+  "file": "warm_target.jsonl",
+  "failed": 0,
+  "termination": {
+    "frame_budget_exhausted": 2
+  },
+  "action_freq": {
+    "INSPECT_FRAMES": 0.08695652173913043,
+    "OVERVIEW_CHECK": 0.043478260869565216,
+    "REFINE_LOCAL": 0.2391304347826087,
+    "SWITCH_LOCAL": 0.043478260869565216,
+    "TENTATIVE_CHECK": 0.08695652173913043,
+    "UP": 0.06521739130434782,
+    "WHERE_CHECK": 0.43478260869565216
+  },
+  "inspections_mean": 2.0,
+  "answer_frames_mean": 32.0,
+  "answer_fallback": 0,
+  "seconds_policy": {
+    "n": 2,
+    "median": 13.804366678232327,
+    "p95": 24.824551741126925,
+    "mean": 19.314459209679626
+  },
+  "seconds_reader": {
+    "n": 2,
+    "median": 2.593517143977806,
+    "p95": 8.110713219968602,
+    "mean": 5.352115181973204
+  },
+  "seconds_env": {
+    "n": 2,
+    "median": 5.058436396182515,
+    "p95": 10.194987272028811,
+    "mean": 7.626711834105663
+  },
+  "seconds_wall_per_question": {
+    "n": 2,
+    "median": 22.144212682032958,
+    "p95": 44.11008565593511,
+    "mean": 33.12714916898403
+  },
+  "encode_seconds": 6.235005783033557,
+  "gpu_mem_alloc_gb": 18.558381568,
+  "gpu_mem_peak_gb": 19.688912384
+}

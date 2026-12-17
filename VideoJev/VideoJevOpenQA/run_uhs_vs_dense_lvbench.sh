@@ -3,8 +3,9 @@
 #
 #   uhs512   512 -> 256 -> 128 frames (98k context), level 0 == Dense-512 flat scan
 #   uhs256   256 -> 128 ->  64 frames (64k context), level 0 == Dense-256 flat scan
+#   uhs256_64_32   256 -> 64 -> 32 frames (64k context), level 0 == Dense-256 flat scan (faster zoom)
 #
-# Only VideoJev's input changes (--frames / --context); everything else is the exp1 setup (mass 0.8, max fps 4,
+# Only VideoJev's input changes (--level-frames / --context); everything else is the exp1 setup (mass 0.8, max fps 4,
 # Qwen3-VL-8B answerer, 32 answer frames, answer window widened to >= 30 s). Level 0 is not recomputed: it is taken
 # from exp1's Dense-N grounding (--start-from, same System 1 settings, checked), so UHS-N and Dense-N share the
 # identical first pass and differ only by the zoom (levels 1-2). The Dense-N numbers are exp1's own (not rerun).
@@ -27,7 +28,7 @@ VIDEO_ROOT=${VIDEO_ROOT:-data/benchmarks/lvbench/videos}
 SAMPLE=${SAMPLE:-}
 SEED=${SEED:-0}
 NPROC=${NPROC:-$(nvidia-smi -L | wc -l)}
-VARIANTS=${VARIANTS:-"uhs512 uhs256"}
+VARIANTS=${VARIANTS:-"uhs512 uhs256 uhs256_64_32"}
 MODEL=${MODEL:-qwen3vl-8b}
 OUT=${OUT:-VideoJevOpenQA/runs/uhs_vs_dense_lvbench_${SAMPLE:+s${SAMPLE}_seed${SEED}}${SAMPLE:-full}}
 mkdir -p "$OUT"
@@ -37,14 +38,18 @@ echo "=== $(date) LVBench ${SAMPLE:-all} questions, variants: $VARIANTS -> $OUT"
 
 
 for v in $VARIANTS; do
-  n=${v#uhs}
-  case $n in 512) ctx=98304 ;; 256) ctx=65536 ;; 128) ctx=32768 ;; *) echo "unknown variant $v"; exit 1 ;; esac
+  case $v in  # frames per level
+    uhs512) levels=512,256,128 ;; uhs256) levels=256,128,64 ;; uhs256_64_32) levels=256,64,32 ;;
+    *) echo "unknown variant $v"; exit 1 ;;
+  esac
+  n=${levels%%,*}
+  case $n in 512) ctx=98304 ;; 256) ctx=65536 ;; 128) ctx=32768 ;; esac
   dense=$EXP1/dense$n
   [ -s $dense/ground/predictions.jsonl ] || { echo "no $dense/ground/predictions.jsonl"; exit 1; }
   {
     echo "=== $v grounding (level 0 from $dense) $(date)"
     torchrun --standalone --nproc-per-node=$NPROC VideoJevOpenQA/hierarchical_videosiah.py \
-      --questions $QUESTIONS "${SUBSET[@]}" --ground-only --frames $n --context $ctx --max-depth 3 --mass 0.8 \
+      --questions $QUESTIONS "${SUBSET[@]}" --ground-only --level-frames $levels --context $ctx --mass 0.8 \
       --start-from $dense/ground/predictions.jsonl --out $OUT/$v/ground
     echo "=== $v answer: hybrid $(date)"
     torchrun --standalone --nproc-per-node=$NPROC VideoJevOpenQA/answer_from_windows.py \

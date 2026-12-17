@@ -55,7 +55,7 @@ def main():
     settings = timed[0]['settings']
     summary = dict(
         out=str(out.resolve()), questions_timed=len(rows), warmup_dropped_per_shard=args.warmup,
-        settings={k: settings.get(k) for k in ('checkpoint', 'answer_model', 'frames', 'max_depth', 'mass',
+        settings={k: settings.get(k) for k in ('checkpoint', 'answer_model', 'frames', 'level_frames', 'max_depth', 'mass',
                                                 'context', 'answer_frames', 'min_answer_window')},
         seconds=dict(system1=stats([r['system1'] for r in rows]), system2=stats([r['system2'] for r in rows]),
                      total=stats([r['total'] for r in rows])),

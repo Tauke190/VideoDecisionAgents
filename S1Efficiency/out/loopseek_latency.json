@@ -1,0 +1,153 @@
+{
+ "flops": {},
+ "total_flops": 0,
+ "lm_calls": 0,
+ "lm_tokens": 0,
+ "lm_tokens_max_call": 0,
+ "vision_calls": 0,
+ "vision_patches": 0,
+ "vision_grids": [],
+ "attention_calls": {},
+ "peak_cuda_mem_gb": 18.34,
+ "counted": false,
+ "wall_s": 111.32,
+ "argv": [
+  "scripts/run_agent_v3.py",
+  "--name",
+  "loopseek_latency",
+  "--config",
+  "configs/default.yaml",
+  "configs/loopseek.yaml",
+  "configs/two_gpu.yaml",
+  "--manifest",
+  "lvbench_q1233",
+  "--file",
+  "warm_target.jsonl",
+  "--checkpoint",
+  "/home/av354855/projects/VideoDecisionAgents/LoopSeek/inference/data/policy_set.json",
+  "--controller",
+  "nanojev",
+  "--localizer",
+  "nanojev",
+  "--selector",
+  "nanojev",
+  "--verifier",
+  "nanojev",
+  "--mode",
+  "greedy",
+  "--batch-questions",
+  "1",
+  "--no-resume",
+  "--set",
+  "reader.vllm.python=/home/av354855/projects/VideoDecisionAgents/LoopSeek/inference/.venv-vllm/bin/python",
+  "project.wandb_mode=disabled",
+  "reader.vllm.gpu_memory_utilization=0.90",
+  "reader.vllm.max_model_len=16384",
+  "policy.suffix_batch_max=4",
+  "policy.static_prefix_cache_max=2",
+  "policy.max_shared_tokens_per_forward=2048",
+  "paths.features_root=/home/av354855/projects/VideoDecisionAgents/S1Efficiency/out/loopseek_features_latency",
+  "paths.manifest_dir=/home/av354855/projects/VideoDecisionAgents/S1Efficiency/manifests",
+  "paths.runs_root=/home/av354855/projects/VideoDecisionAgents/S1Efficiency/out"
+ ],
+ "timed_calls": {
+  "src.video.assets:QwenVisionEncoder.encode": [
+   {
+    "n": 96,
+    "s": 1.0215
+   },
+   {
+    "n": 32,
+    "s": 0.2035
+   },
+   {
+    "n": 32,
+    "s": 0.2043
+   },
+   {
+    "n": 64,
+    "s": 0.4089
+   },
+   {
+    "n": 32,
+    "s": 0.2018
+   },
+   {
+    "n": 28,
+    "s": 0.1801
+   },
+   {
+    "n": 32,
+    "s": 0.2058
+   },
+   {
+    "n": 16,
+    "s": 0.1006
+   },
+   {
+    "n": 31,
+    "s": 0.1996
+   },
+   {
+    "n": 32,
+    "s": 0.2061
+   },
+   {
+    "n": 64,
+    "s": 0.4168
+   },
+   {
+    "n": 32,
+    "s": 0.2012
+   },
+   {
+    "n": 28,
+    "s": 0.188
+   },
+   {
+    "n": 32,
+    "s": 0.2073
+   },
+   {
+    "n": 16,
+    "s": 0.1
+   },
+   {
+    "n": 32,
+    "s": 0.2134
+   },
+   {
+    "n": 96,
+    "s": 0.6136
+   },
+   {
+    "n": 32,
+    "s": 0.2005
+   },
+   {
+    "n": 64,
+    "s": 0.415
+   },
+   {
+    "n": 32,
+    "s": 0.2064
+   },
+   {
+    "n": 20,
+    "s": 0.1268
+   },
+   {
+    "n": 32,
+    "s": 0.2022
+   },
+   {
+    "n": 15,
+    "s": 0.0952
+   },
+   {
+    "n": 32,
+    "s": 0.2059
+   }
+  ]
+ }
+}

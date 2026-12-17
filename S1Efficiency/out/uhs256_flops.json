@@ -1,0 +1,136 @@
+{
+ "flops": {
+  "vision": {
+   "dense": 216917323284480.0,
+   "attention": 53588105625600.0,
+   "total": 270505428910080.0
+  },
+  "lm": {
+   "dense": 643703360031104.0,
+   "gated_deltanet": 12734183768064.0,
+   "attention": 238230448766976.0,
+   "total": 894667992566144.0
+  },
+  "other": {
+   "dense": 595296256.0,
+   "total": 595296256.0
+  }
+ },
+ "total_flops": 1165174016772480.0,
+ "lm_calls": 3,
+ "lm_tokens": 92002,
+ "lm_tokens_max_call": 52676,
+ "vision_calls": 14,
+ "vision_patches": 349440,
+ "vision_grids": [
+  [
+   16,
+   30,
+   52,
+   1
+  ],
+  [
+   16,
+   30,
+   52,
+   1
+  ],
+  [
+   16,
+   30,
+   52,
+   1
+  ],
+  [
+   16,
+   30,
+   52,
+   1
+  ],
+  [
+   16,
+   30,
+   52,
+   1
+  ],
+  [
+   16,
+   30,
+   52,
+   1
+  ],
+  [
+   16,
+   30,
+   52,
+   1
+  ],
+  [
+   16,
+   30,
+   52,
+   1
+  ],
+  [
+   16,
+   30,
+   52,
+   1
+  ],
+  [
+   16,
+   30,
+   52,
+   1
+  ],
+  [
+   16,
+   30,
+   52,
+   1
+  ],
+  [
+   16,
+   30,
+   52,
+   1
+  ],
+  [
+   16,
+   30,
+   52,
+   1
+  ],
+  [
+   16,
+   30,
+   52,
+   1
+  ]
+ ],
+ "attention_calls": {
+  "vision:flash_attention_2": 336,
+  "lm:flash_attention_2": 24
+ },
+ "peak_cuda_mem_gb": 15.83,
+ "counted": true,
+ "wall_s": 62.64,
+ "argv": [
+  "VideoJevOpenQA/hierarchical_videosiah.py",
+  "--questions",
+  "data/benchmarks/lvbench/questions.jsonl",
+  "--ids",
+  "lvbench/1233",
+  "--ground-only",
+  "--frames",
+  "256",
+  "--context",
+  "65536",
+  "--max-depth",
+  "3",
+  "--mass",
+  "0.8",
+  "--out",
+  "/home/av354855/projects/VideoDecisionAgents/S1Efficiency/out/uhs256_flops"
+ ]
+}

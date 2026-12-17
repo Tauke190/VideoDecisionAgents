@@ -1,0 +1,252 @@
+project:
+  name: jev_video
+  wandb_entity: null
+  wandb_project: jev-long-video
+  wandb_mode: disabled
+  seed: 17
+paths:
+  videos_root: data/videos
+  features_root: /home/av354855/projects/VideoDecisionAgents/S1Efficiency/out50/features_loopseek_flops
+  manifest_dir: /home/av354855/projects/VideoDecisionAgents/S1Efficiency/manifests
+  runs_root: /home/av354855/projects/VideoDecisionAgents/S1Efficiency/out50
+models:
+  reader:
+    path: null
+    revision: null
+  reader_qwen3vl8b:
+    path: /mnt/SSD2/huggingface/hub/models--Qwen--Qwen3-VL-8B-Instruct/snapshots/0c351dd01ed87e9c1b53cbc748cba10e6187ff3b
+    revision: 0c351dd01ed87e9c1b53cbc748cba10e6187ff3b
+  siglip2:
+    path: null
+    revision: null
+  nanojev:
+    path: null
+    revision: null
+  qwen3_0p6b:
+    path: null
+    revision: null
+  qwen35_4b:
+    path: null
+    revision: null
+  onejev_4b:
+    path: /mnt/SSD2/huggingface/hub/models--OmniJev--OneJev-4B/snapshots/c88e18653ceb7a8770716287f55fdefc79d6b588
+    revision: c88e18653ceb7a8770716287f55fdefc79d6b588
+  qwen35_9b:
+    path: null
+    revision: null
+video:
+  global_frames: 96
+  pool_grid: 2
+  refine_frames: 16
+  feature_cache_videos: 64
+  encoder_frame_cap: 1024
+  decode_max_side: 640
+  global_spacing_s: null
+  global_frames_max: null
+  keyframe_snap: false
+  keyframe_snap_factor: 2.0
+  refine_spacing_s: 10
+  refine_frames_max: 64
+budget:
+  max_turns: 24
+  actions:
+  - REFINE_LOCAL
+  - SWITCH_LOCAL
+  - UP
+  - INSPECT_FRAMES
+  window_tree: true
+  tree_quarters_only: true
+  tree_root_inspect: false
+  inspect_margin: 0.125
+  windows_per_level: null
+  inspections_per_window: null
+  frame_candidates: 32
+  frames_per_inspect: 4
+  reader_retained_frames: 32
+  min_window_sec: 1.0
+  path_tokens_soft: 100000
+  path_tokens_hard: 12000
+  max_observation_chars: 600
+  nav_moves: null
+  max_inspections: 2
+  kept_frames: 8
+  selection: c
+  mask_radius: 1
+  refine_exclude_active: true
+  verifier: true
+  verifier_cuts:
+  - 0.25
+  - 0.5
+  - 0.8
+  verifier_tau: 1.01
+  label_pE: false
+  verifier_per_frame: true
+  keep_frame_tau: 0.5
+  keep_gate_opening: null
+  keep_gate_groups: picks
+  verifier_frame_joint: true
+  verifier_frame_oracle_pad: null
+  record_verifier_inputs: false
+  verifier_q3_where_joint: false
+  static_prefix_first: true
+  where_window_frames: true
+  where_window_n: 32
+  where_wording: v2
+  verifier_keep_where_joint: true
+  verifier_q3_overview: null
+  verifier_shuffle_key: sample
+  verifier_q3: false
+  skip_final_q3: false
+  verifier_line_compact: false
+  verifier_overview_question: null
+  places_line: false
+  pick_answer_k: 24
+  pick_answer_apply: true
+  pick_answer_grid: null
+  pick_answer_with_q3: false
+  pick_answer_final: false
+  share_cap_per_place: null
+  answer_uniform: 24
+  overview_follows_answer_uniform: false
+  verifier_where: true
+  verifier_where_oracle_pad: null
+  evidence_pad: 3.0
+  evidence_refine_frac: 0.25
+  label_no_fill: true
+  flow: v3
+  answer_frames: 32
+  answer_overview: null
+  fill_grid: 128
+  inspect_min_gap: 0
+  verifier_points:
+  - overview
+  switch_tau: 0
+  tentative: true
+  keep_delta: null
+  keep_p3: 0.5
+  max_attempts: null
+  tentative_random_keep: []
+  tentative_keep_prob: null
+  tentative_force_switch: false
+  backfill_per_window: 1
+  verifier_line: true
+  locator_line: false
+  locator_line_top: 3
+  locrule_margin: 0.3
+  verifier_neutral: true
+  verifier_shuffle: true
+  verifier_line_full: true
+  relocalize_exclude_searched: true
+  inspect_text_budget_free: true
+reader:
+  engine: vllm
+  vision_cache_mb: 512
+  vllm:
+    python: /home/av354855/projects/VideoDecisionAgents/LoopSeek/inference/.venv-vllm/bin/python
+    max_model_len: 16384
+    max_num_seqs: null
+    gpu_memory_utilization: 0.9
+    trainer_gpu_memory_utilization: 0.3
+    filter_max_model_len: 131072
+    filter_gpu_memory_utilization: 0.85
+    max_num_batched_tokens: 8192
+    enforce_eager: false
+  model: reader_qwen3vl8b
+  dtype: bfloat16
+  attn_implementation: flash_attention_2
+  device: cuda:1
+  sdpa_backend: null
+  frame_visual_tokens: null
+  frame_min_visual_tokens: 4
+  decider_frame_visual_tokens: null
+  context_tokens: null
+  visual_tokens: null
+  obs_prompt:
+    reader: selfassess3
+    reader_qwen3vl8b: v1
+  observation_max_new_tokens: 256
+  answer_max_new_tokens: 64
+  answer_fallback: letter_logits
+  answer_intro: true
+  video_fps: real
+  answer_input: image
+  answer_prompt: direct
+  batch_size: 8
+  do_sample: false
+policy:
+  init: qwen35_4b
+  qwen35_model: onejev_4b
+  readout: letters
+  finetune: lora
+  frame_tokens: qwen_native
+  attn_implementation: flash_attention_2
+  sdpa_backend: null
+  prefix_sharing: true
+  prefix_sharing_train: true
+  static_prefix_cache: true
+  static_prefix_cache_max: 2
+  deduplicate_inference: true
+  one_pass_single: true
+  suffix_batch_max: 4
+  merge_lora_inference: true
+  merge_lora_per_role: false
+  compile_norms: false
+  sort_suffixes: true
+  shared_prefix_attn: true
+  max_shared_tokens_per_forward: 2048
+  train_microbatch_decisions: 2
+  train_microbatch_tokens: 8192
+  native_side: 256
+  strip_vestigial: false
+  candidate_vis: false
+  visual_mode: normal
+  autocast: bfloat16
+  gradient_checkpointing: true
+  vis_dim: 768
+  lora:
+    r: 16
+    alpha: 32
+    dropout: 0.0
+    targets:
+    - q_proj
+    - k_proj
+    - v_proj
+    - o_proj
+    - in_proj_qkv
+    - in_proj_z
+    - in_proj_a
+    - in_proj_b
+    - out_proj
+    - gate_proj
+    - up_proj
+    - down_proj
+  max_paths_per_forward: 64
+  max_tokens_per_forward: 98304
+  siglip_prior: false
+  prior_gate_init: 0.35
+rollout:
+  group_size: 4
+  temperature: 1.0
+  questions_per_update: 2
+  max_retries: 2
+sft:
+  lora_lr: 0.0001
+  new_lr: 0.0001
+  backbone_lr: 1.0e-05
+  weight_decay: 0.0
+  grad_clip: 1.0
+  steps: 50
+  decisions_per_step: 16
+  microbatch_decisions: 2
+  microbatch_tokens: 8192
+  eval_microbatch_decisions: null
+  eval_microbatch_tokens: null
+  eval_every: 1000
+  snapshot_every: 0
+  warmup_steps: 50
+  lr_schedule: cosine
+  min_lr_ratio: 0.1
+  early_stop_patience: 2
+  early_stop_min_delta: 0.0
+rl:
+  grad_clip: 1.0

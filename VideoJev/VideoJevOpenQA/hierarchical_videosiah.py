@@ -1,7 +1,8 @@
 """Uncertainty-aware hierarchical sampling (UHS) for multiple-choice long-video QA (CG-Bench).
 
 System 1 -- VideoJev-4B grounding, a fixed-depth zoom chain (every question zooms --max-depth levels):
-  level d: --frames / 2^d frames (128 -> 64 -> 32, <= --max-fps) uniformly over the current region
+  level d: --frames / 2^d frames (128 -> 64 -> 32, <= --max-fps) uniformly over the current region, or the
+           d-th entry of --level-frames for any other schedule (e.g. 256,64,32)
            -> one membership probability sigmoid(logit) per cell (1 cell = 2 frames).
   The next region = the smallest contiguous run of cells holding --mass of the probability: narrow when
   VideoJev is peaked, wide when it is spread out, so confidence only decides how far the region shrinks.
@@ -134,6 +135,9 @@ def main():
     # System 1
     parser.add_argument('--frames', type=int, default=128, help='Frames at level 0 (even); halved at each deeper level')
     parser.add_argument('--max-depth', type=int, default=3, help='Grounding levels per question (level 0 included)')
+    parser.add_argument('--level-frames',
+                        help='Comma-separated frames per level, e.g. 256,64,32 (sets --frames to the first entry and '
+                             '--max-depth to the count); default: --frames halved at each level')
     parser.add_argument('--mass', type=float, default=0.8, help='Probability share the next region must hold')
     parser.add_argument('--max-fps', type=float, default=4.0, help='Sampling-rate ceiling inside short regions')
     parser.add_argument('--grounding-max-pixels', type=int, default=640 * 640, help='Per-frame cap (official 640*640)')
@@ -155,8 +159,17 @@ def main():
                         help='Skip System 1: --answer-frames frames uniformly over the whole video (full), over the '
                              'ground-truth clue spans (clue, oracle), or no video at all (blind, the answer-prior floor)')
     args = parser.parse_args()
-    if args.frames % 2 or args.frames < 4:
-        parser.error('--frames must be even and >= 4')
+    if args.level_frames:
+        try:
+            schedule = [int(x) for x in args.level_frames.split(',')]
+        except ValueError:
+            parser.error('--level-frames must be comma-separated integers, e.g. 256,64,32')
+        args.frames, args.max_depth = schedule[0], len(schedule)
+    else:
+        schedule = [args.frames // 2 ** d // 2 * 2 for d in range(args.max_depth)]
+    if any(n % 2 or n < 4 for n in schedule):
+        parser.error(f'frames per level must be even and >= 4, got {schedule}')
+    args.level_frames = schedule
 
     import numpy as np
     import torch
@@ -258,7 +271,7 @@ def main():
     def ground(path, start, end, query, depth):
         """One level: score the region [start, end] and return the next region (--mass of the probability)."""
         length = end - start
-        budget = args.frames // 2 ** depth // 2 * 2  # halve per level: the region is much shorter
+        budget = args.level_frames[depth]  # fewer frames per level: the region is much shorter
         n = max(4, min(budget, int(length * args.max_fps) // 2 * 2))
         fps = n / length
         clock = time.perf_counter()

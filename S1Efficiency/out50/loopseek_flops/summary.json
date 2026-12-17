@@ -1,0 +1,81 @@
+{
+  "n": 51,
+  "accuracy": 0.5882352941176471,
+  "ci95_video_bootstrap": [
+    0.4528301886792453,
+    0.7169811320754716
+  ],
+  "n_video_groups": 44,
+  "parse_failures": 0,
+  "accuracy_by_subset": {
+    "event understanding": 0.625,
+    "entity recognition": 0.5789473684210527,
+    "reasoning/event understanding/entity recognition": 1.0,
+    "event understanding/key information retrieval": 0.5,
+    "reasoning/key information retrieval": 0.0,
+    "key information retrieval/event understanding": 1.0,
+    "summarization": 0.0,
+    "key information retrieval": 1.0,
+    "entity recognition/event understanding": 1.0,
+    "event understanding/temporal grounding": 0.5,
+    "entity recognition/key information retrieval": 0.5,
+    "temporal grounding/event understanding": 0.0,
+    "reasoning": 1.0,
+    "event understanding/entity recognition": 0.0
+  },
+  "spec": {
+    "controller": "nanojev",
+    "localize": "nanojev",
+    "frame": "nanojev",
+    "verifier": "nanojev"
+  },
+  "checkpoint": "/home/av354855/projects/VideoDecisionAgents/LoopSeek/inference/data/policy_set.json",
+  "mode": "greedy",
+  "manifest": "lvbench_q1233",
+  "file": "warm_sample50.jsonl",
+  "failed": 0,
+  "termination": {
+    "budget_exhausted": 2,
+    "frame_budget_exhausted": 49
+  },
+  "action_freq": {
+    "INSPECT_FRAMES": 0.13650465356773525,
+    "OVERVIEW_CHECK": 0.052740434332988625,
+    "REFINE_LOCAL": 0.2078593588417787,
+    "SWITCH_LOCAL": 0.03205791106514995,
+    "TENTATIVE_CHECK": 0.13650465356773525,
+    "TENTATIVE_RESTORE": 0.002068252326783868,
+    "UP": 0.028955532574974147,
+    "WHERE_CHECK": 0.40330920372285417
+  },
+  "inspections_mean": 2.588235294117647,
+  "answer_frames_mean": 32.0,
+  "answer_fallback": 0,
+  "seconds_policy": {
+    "n": 51,
+    "median": 14.622105620102957,
+    "p95": 37.89524247357622,
+    "mean": 17.0937358422214
+  },
+  "seconds_reader": {
+    "n": 51,
+    "median": 2.444202340906486,
+    "p95": 3.0796389599563554,
+    "mean": 2.566486592783465
+  },
+  "seconds_env": {
+    "n": 51,
+    "median": 5.103099365485832,
+    "p95": 12.438684255350381,
+    "mean": 6.091559757467122
+  },
+  "seconds_wall_per_question": {
+    "n": 51,
+    "median": 22.989341495907865,
+    "p95": 56.55317081394605,
+    "mean": 26.609571914962384
+  },
+  "encode_seconds": 127.12546040781308,
+  "gpu_mem_alloc_gb": 18.55818496,
+  "gpu_mem_peak_gb": 18.55818496
+}

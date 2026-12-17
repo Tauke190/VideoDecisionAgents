@@ -1,0 +1,419 @@
+{
+ "uhs": {
+  "name": "UHS-256 (VideoJev-4B, 256\u2192128\u219264)",
+  "duration": 3167.1973666666668,
+  "flops": {
+   "flops": {
+    "vision": {
+     "dense": 216917323284480.0,
+     "attention": 53588105625600.0,
+     "total": 270505428910080.0
+    },
+    "lm": {
+     "dense": 643703360031104.0,
+     "gated_deltanet": 12734183768064.0,
+     "attention": 238230448766976.0,
+     "total": 894667992566144.0
+    },
+    "other": {
+     "dense": 595296256.0,
+     "total": 595296256.0
+    }
+   },
+   "total_flops": 1165174016772480.0,
+   "lm_calls": 3,
+   "lm_tokens": 92002,
+   "lm_tokens_max_call": 52676,
+   "vision_calls": 14,
+   "vision_patches": 349440,
+   "vision_grids": [
+    [
+     16,
+     30,
+     52,
+     1
+    ],
+    [
+     16,
+     30,
+     52,
+     1
+    ],
+    [
+     16,
+     30,
+     52,
+     1
+    ],
+    [
+     16,
+     30,
+     52,
+     1
+    ],
+    [
+     16,
+     30,
+     52,
+     1
+    ],
+    [
+     16,
+     30,
+     52,
+     1
+    ],
+    [
+     16,
+     30,
+     52,
+     1
+    ],
+    [
+     16,
+     30,
+     52,
+     1
+    ],
+    [
+     16,
+     30,
+     52,
+     1
+    ],
+    [
+     16,
+     30,
+     52,
+     1
+    ],
+    [
+     16,
+     30,
+     52,
+     1
+    ],
+    [
+     16,
+     30,
+     52,
+     1
+    ],
+    [
+     16,
+     30,
+     52,
+     1
+    ],
+    [
+     16,
+     30,
+     52,
+     1
+    ]
+   ],
+   "attention_calls": {
+    "vision:flash_attention_2": 336,
+    "lm:flash_attention_2": 24
+   },
+   "peak_cuda_mem_gb": 15.83,
+   "counted": true,
+   "wall_s": 62.64,
+   "argv": [
+    "VideoJevOpenQA/hierarchical_videosiah.py",
+    "--questions",
+    "data/benchmarks/lvbench/questions.jsonl",
+    "--ids",
+    "lvbench/1233",
+    "--ground-only",
+    "--frames",
+    "256",
+    "--context",
+    "65536",
+    "--max-depth",
+    "3",
+    "--mass",
+    "0.8",
+    "--out",
+    "/home/av354855/projects/VideoDecisionAgents/S1Efficiency/out/uhs256_flops"
+   ]
+  },
+  "frames_vit": 448,
+  "frames_decoded": 448,
+  "patches_per_frame": 780.0,
+  "visual_tokens": 87360,
+  "lm_calls": 3,
+  "lm_tokens": 92002,
+  "lm_tokens_max": 52676,
+  "decisions": "3 zoom levels (1 LM forward each)",
+  "gpu_vit_s": 6.045398931950331,
+  "gpu_lm_s": 14.069501652033068,
+  "cpu_prep_s": 4.976939248968847,
+  "decode_s": 33.02079885802232,
+  "peak_gb": 15.85,
+  "final": [
+   748.2984638335547,
+   752.261326749611
+  ],
+  "levels": [
+   {
+    "frames": 256,
+    "span": [
+     0.0,
+     3167.1973666666668
+    ],
+    "window": [
+     191.76390305989582,
+     1206.2568095703127
+    ],
+    "grid": [
+     128,
+     30,
+     52
+    ],
+    "tokens": 49920,
+    "sampling_s": 12.371864713541667,
+    "encode_s": 3.4597821849165484,
+    "forward_s": 8.773632108001038,
+    "decode_s": 21.058849654044025
+   },
+   {
+    "frames": 128,
+    "span": [
+     191.76390305989582,
+     1206.2568095703127
+    ],
+    "window": [
+     742.6018483917237,
+     774.3047517201743
+    ],
+    "grid": [
+     64,
+     30,
+     52
+    ],
+    "tokens": 24960,
+    "sampling_s": 7.925725832112632,
+    "encode_s": 1.7246843619504943,
+    "forward_s": 3.6553590080002323,
+    "decode_s": 10.863372960942797
+   },
+   {
+    "frames": 64,
+    "span": [
+     742.6018483917237,
+     774.3047517201743
+    ],
+    "window": [
+     748.2984638335547,
+     752.261326749611
+    ],
+    "grid": [
+     32,
+     30,
+     52
+    ],
+    "tokens": 12480,
+    "sampling_s": 0.49535786450704045,
+    "encode_s": 0.860932385083288,
+    "forward_s": 1.6405105360317975,
+    "decode_s": 1.0985762430354953
+   }
+  ]
+ },
+ "loopseek": {
+  "name": "LoopSeek (OneJev-4B + 3 LoRA roles)",
+  "duration": null,
+  "flops": {
+   "flops": {
+    "other": {
+     "dense": 2081970426880.0,
+     "total": 2081970426880.0
+    },
+    "vision": {
+     "dense": 51329154154496.0,
+     "attention": 2080911654912.0,
+     "total": 53410065809408.0
+    },
+    "lm": {
+     "dense": 511779047345152.0,
+     "gated_deltanet": 9923589046272.0,
+     "attention": 53268284702720.0,
+     "total": 574970921094144.0
+    }
+   },
+   "total_flops": 630462957330432.0,
+   "lm_calls": 52,
+   "lm_tokens": 71696,
+   "lm_tokens_max_call": 7753,
+   "vision_calls": 9,
+   "vision_patches": 82688,
+   "vision_grids": [
+    [
+     64,
+     1024,
+     1024,
+     64
+    ],
+    [
+     32,
+     512,
+     512,
+     32
+    ],
+    [
+     32,
+     512,
+     512,
+     32
+    ],
+    [
+     64,
+     1024,
+     1024,
+     64
+    ],
+    [
+     32,
+     512,
+     512,
+     32
+    ],
+    [
+     20,
+     320,
+     320,
+     20
+    ],
+    [
+     32,
+     512,
+     512,
+     32
+    ],
+    [
+     15,
+     240,
+     240,
+     15
+    ],
+    [
+     32,
+     512,
+     512,
+     32
+    ]
+   ],
+   "attention_calls": {
+    "vision:sdpa": 7752,
+    "lm:flash_attention_2": 168,
+    "lm:jev_shared_prefix": 248
+   },
+   "peak_cuda_mem_gb": 17.48,
+   "counted": true,
+   "wall_s": 71.12,
+   "argv": [
+    "scripts/run_agent_v3.py",
+    "--name",
+    "loopseek_flops",
+    "--config",
+    "configs/default.yaml",
+    "configs/loopseek.yaml",
+    "configs/two_gpu.yaml",
+    "--manifest",
+    "lvbench_q1233",
+    "--file",
+    "target.jsonl",
+    "--checkpoint",
+    "/home/av354855/projects/VideoDecisionAgents/LoopSeek/inference/data/policy_set.json",
+    "--controller",
+    "nanojev",
+    "--localizer",
+    "nanojev",
+    "--selector",
+    "nanojev",
+    "--verifier",
+    "nanojev",
+    "--mode",
+    "greedy",
+    "--batch-questions",
+    "1",
+    "--no-resume",
+    "--set",
+    "reader.vllm.python=/home/av354855/projects/VideoDecisionAgents/LoopSeek/inference/.venv-vllm/bin/python",
+    "project.wandb_mode=disabled",
+    "reader.vllm.gpu_memory_utilization=0.90",
+    "reader.vllm.max_model_len=16384",
+    "policy.suffix_batch_max=4",
+    "policy.static_prefix_cache_max=2",
+    "policy.max_shared_tokens_per_forward=2048",
+    "paths.features_root=/home/av354855/projects/VideoDecisionAgents/S1Efficiency/out/loopseek_features_flops",
+    "paths.manifest_dir=/home/av354855/projects/VideoDecisionAgents/S1Efficiency/manifests",
+    "paths.runs_root=/home/av354855/projects/VideoDecisionAgents/S1Efficiency/out"
+   ]
+  },
+  "frames_vit": 323,
+  "frames_decoded": 323,
+  "patches_per_frame": 256.0,
+  "visual_tokens": 20672,
+  "lm_calls": 52,
+  "lm_tokens": 71696,
+  "lm_tokens_max": 7753,
+  "decisions": "19 decisions (7 verifier, 6 controller, 4 localize, 2 frame)",
+  "gpu_vit_s": 2.0656,
+  "gpu_lm_s": 13.804366678232327,
+  "cpu_prep_s": null,
+  "decode_s": 2.992836396182515,
+  "peak_gb": 18.34,
+  "actions": [
+   "OVERVIEW_CHECK",
+   "REFINE_LOCAL",
+   "WHERE_CHECK",
+   "REFINE_LOCAL",
+   "WHERE_CHECK",
+   "REFINE_LOCAL",
+   "WHERE_CHECK",
+   "REFINE_LOCAL",
+   "WHERE_CHECK",
+   "INSPECT_FRAMES",
+   "TENTATIVE_CHECK",
+   "WHERE_CHECK",
+   "INSPECT_FRAMES",
+   "TENTATIVE_CHECK",
+   "WHERE_CHECK"
+  ],
+  "evidence": [
+   748.2475,
+   748.7146333333334,
+   749.2151333333334,
+   749.6822666666667,
+   750.1827666666667,
+   750.6499,
+   751.1504,
+   751.6175333333333
+  ],
+  "searched": [
+   {
+    "start": 0.0,
+    "end": 791.7993416666667,
+    "kind": "quarter"
+   },
+   {
+    "start": 593.84950625,
+    "end": 791.7993416666667,
+    "kind": "quarter"
+   },
+   {
+    "start": 742.3118828125,
+    "end": 791.7993416666667,
+    "kind": "quarter"
+   },
+   {
+    "start": 742.3118828125,
+    "end": 754.6837475260417,
+    "kind": "quarter"
+   }
+  ],
+  "inspected": 8
+ }
+}
