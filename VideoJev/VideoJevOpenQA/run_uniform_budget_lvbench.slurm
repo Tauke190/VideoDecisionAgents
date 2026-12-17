@@ -4,13 +4,13 @@
 #SBATCH --gres-flags=enforce-binding
 #SBATCH -p gpu
 #SBATCH -C gmem48
-#SBATCH --gres=gpu:4
+#SBATCH --gres=gpu:1
 #SBATCH --cpus-per-gpu=6
-#SBATCH --mem=128G
+#SBATCH --mem=64G
 # Qwen3-VL-8B alone with 128 / 256 / 512 uniform frames on all 1549 LVBench questions
-# (see run_uniform_budget_lvbench.sh), 4 x 48GB GPUs. 512 frames is ~60k Qwen tokens per question; if it runs
+# (see run_uniform_budget_lvbench.sh), on one 48GB GPU. 512 frames is ~48k Qwen tokens per question; if it runs
 # out of memory, resubmit with BUDGETS=512 and an 80 GB card: sbatch -C gmem80 ...
-# Resubmitting resumes every unfinished budget, as long as OUT and the GPU count stay the same.
+# Resubmitting resumes every unfinished budget, as long as OUT stays the same.
 #
 # Usage: sbatch VideoJevOpenQA/run_uniform_budget_lvbench.slurm
 #        BUDGETS="128 256" sbatch VideoJevOpenQA/run_uniform_budget_lvbench.slurm
@@ -24,10 +24,10 @@ set -euo pipefail
 ROOT=${ROOT:-/home/av354855/projects/VideoDecisionAgents/VideoJev}
 cd "$ROOT"
 QUESTIONS=$ROOT/data/benchmarks/lvbench/questions.jsonl  # fixed in run_uniform_budget_lvbench.sh
-export NPROC=${SLURM_GPUS_ON_NODE:-4}
+export NPROC=1  # always one GPU
 export TQDM_MININTERVAL=60
 
-echo "Job started at $(date) on $(hostname), $NPROC GPUs"
+echo "Job started at $(date) on $(hostname), 1 GPU"
 nvidia-smi
 
 # Fail now, not hours in, if any video is missing on this node.

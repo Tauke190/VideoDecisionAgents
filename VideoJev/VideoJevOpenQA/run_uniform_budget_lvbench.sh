@@ -7,7 +7,7 @@
 #   uniform128 / uniform256 / uniform512   N frames uniformly over the whole video
 #
 # Writes $OUT/uniformN/predictions.jsonl and $OUT/summary.md (accuracy, frames on the clue, evidence hit rate).
-# Resumes per budget if rerun with the same OUT and NPROC.
+# Runs on one GPU. Resumes per budget if rerun with the same OUT.
 #
 # Usage: bash VideoJevOpenQA/run_uniform_budget_lvbench.sh
 #        BUDGETS="128 256" bash VideoJevOpenQA/run_uniform_budget_lvbench.sh
@@ -20,7 +20,7 @@ source scripts/env.sh
 QUESTIONS=data/benchmarks/lvbench/questions.jsonl
 SAMPLE=${SAMPLE:-}
 SEED=${SEED:-0}
-NPROC=${NPROC:-$(nvidia-smi -L | wc -l)}
+NPROC=1  # always one GPU
 BUDGETS=${BUDGETS:-"128 256 512"}
 OUT=${OUT:-VideoJevOpenQA/runs/uniform_budget_lvbench_${SAMPLE:+s${SAMPLE}_seed${SEED}}${SAMPLE:-full}}
 mkdir -p "$OUT"
