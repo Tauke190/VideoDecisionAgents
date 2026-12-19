@@ -55,3 +55,7 @@ wandb/
 Thumbs.db
 .idea/
 .vscode/
+
+# ---- Exceptions: source packages that happen to be named data/ or env/ ----
+!**/src/data/
+!**/src/env/
