@@ -12,9 +12,9 @@
 # Each UHS tree is answered with the hybrid (answer_from_windows.py --window hybrid, the default): 32 frames as
 # images, 8 from each upper level outside the window it chose (global context) + 16 in the final interval.
 #
-# Usage: bash VideoJevOpenQA/run_uhs_vs_dense_lvbench.sh                         # everything, all 1549 questions
-#        SAMPLE=3 bash VideoJevOpenQA/run_uhs_vs_dense_lvbench.sh                # quick test (seeded subset)
-#        VARIANTS=uhs256 bash VideoJevOpenQA/run_uhs_vs_dense_lvbench.sh
+# Usage: bash VideoJevOpenQA/run_uhs_schedules_lvbench.sh                         # everything, all 1549 questions
+#        SAMPLE=3 bash VideoJevOpenQA/run_uhs_schedules_lvbench.sh                # quick test (seeded subset)
+#        VARIANTS=uhs256 bash VideoJevOpenQA/run_uhs_schedules_lvbench.sh
 # Resumes per step if rerun with the same OUT and NPROC. Rough time on 3 A5000s, all questions: grounding uhs512
 # ~6-8 h, uhs256 ~3-4 h (level 0 reused); each answering pass ~50 min.
 set -euo pipefail
@@ -30,7 +30,7 @@ SEED=${SEED:-0}
 NPROC=${NPROC:-$(nvidia-smi -L | wc -l)}
 VARIANTS=${VARIANTS:-"uhs512 uhs256 uhs256_64_32"}
 MODEL=${MODEL:-qwen3vl-8b}
-OUT=${OUT:-VideoJevOpenQA/runs/uhs_vs_dense_lvbench_${SAMPLE:+s${SAMPLE}_seed${SEED}}${SAMPLE:-full}}
+OUT=${OUT:-VideoJevOpenQA/runs/uhs_schedules_lvbench_${SAMPLE:+s${SAMPLE}_seed${SEED}}${SAMPLE:-full}}
 mkdir -p "$OUT"
 SUBSET=()
 [ -n "$SAMPLE" ] && SUBSET=(--sample "$SAMPLE" --seed "$SEED")

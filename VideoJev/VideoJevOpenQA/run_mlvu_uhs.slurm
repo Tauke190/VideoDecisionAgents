@@ -1,19 +1,19 @@
 #!/bin/bash
-#SBATCH --job-name=lvbench_uhs
-#SBATCH --output=/home/av354855/projects/VideoDecisionAgents/VideoJev/slurmlogs/lvbench_uhs-%j.out
+#SBATCH --job-name=mlvu_uhs
+#SBATCH --output=/home/av354855/projects/VideoDecisionAgents/VideoJev/slurmlogs/mlvu_uhs-%j.out
 #SBATCH --gres-flags=enforce-binding
 #SBATCH -p gpu
 #SBATCH -C gmem48
 #SBATCH --gres=gpu:4
 #SBATCH --cpus-per-gpu=6
 #SBATCH --mem=128G
-# UHS on all 1549 LVBench questions, 4 x 48GB GPUs (one process per GPU).
+# UHS (256 -> 64 -> 32, hybrid answer) on all 2174 MLVU-Dev questions, 4 x 48GB GPUs (see run_mlvu_uhs.sh).
 # Resubmitting resumes, as long as OUT and the GPU count stay the same.
 #
-# Usage: sbatch VideoJevOpenQA/run_lvbench_uhs.slurm
-#        OUT=VideoJevOpenQA/runs/lvbench_s20 sbatch VideoJevOpenQA/run_lvbench_uhs.slurm --sample 20   # smoke test
-# Extra arguments go straight to hierarchical_videosiah.py. QUESTIONS=/path/questions.jsonl overrides the data
-# (video paths are relative to that file).
+# Usage: sbatch VideoJevOpenQA/run_mlvu_uhs.slurm
+#        SAMPLE=20 sbatch VideoJevOpenQA/run_mlvu_uhs.slurm      # smoke test
+# sbatch passes the environment through, so SAMPLE, SEED, OUT, LEVELS, CONTEXT, MODEL and QUESTIONS reach
+# run_mlvu_uhs.sh. Video paths are relative to QUESTIONS (data/benchmarks/mlvu/videos -> /mnt/SSD2/huggingface/mlvu).
 
 module load anaconda3
 module load cuda
@@ -21,9 +21,8 @@ set -euo pipefail
 
 ROOT=${ROOT:-/home/av354855/projects/VideoDecisionAgents/VideoJev}
 cd "$ROOT"
-QUESTIONS=${QUESTIONS:-$ROOT/data/benchmarks/lvbench/questions.jsonl}
+export QUESTIONS=${QUESTIONS:-$ROOT/data/benchmarks/mlvu/questions.jsonl}
 export NPROC=${SLURM_GPUS_ON_NODE:-4}
-export OUT=${OUT:-VideoJevOpenQA/runs/lvbench_uhs}
 export TQDM_MININTERVAL=60
 
 echo "Job started at $(date) on $(hostname), $NPROC GPUs"
@@ -41,7 +40,6 @@ if missing:
     sys.exit('missing videos, e.g. ' + ', '.join(missing[:5]))
 PY
 
-bash VideoJevOpenQA/run_lvbench_uhs.sh --questions "$QUESTIONS" "$@"
+bash VideoJevOpenQA/run_mlvu_uhs.sh
 
-echo "summary: $ROOT/$OUT/summary.json"
 echo "Job finished at $(date)"

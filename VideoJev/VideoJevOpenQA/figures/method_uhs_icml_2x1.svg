@@ -132,7 +132,8 @@
 <rect x="316" y="79" width="291" height="38" rx="15" fill="url(#tag)" stroke="none" stroke-width="1.5" />
 <text x="461" y="106" font-weight="700" font-size="28" fill="#0A1E43" text-anchor="middle" >Level 0: 256 frames</text>
 <rect x="896" y="82" width="242" height="31" rx="15" fill="#F0F5FD" stroke="#B5CBEB" stroke-width="1.2" />
-<text x="1017" y="105" font-weight="400" font-size="21.5" fill="#0A1E43" text-anchor="middle" >128 two-frame cells</text>
+<text x="1017" y="105" font-weight="400" font-size="21.5" fill="#0A1E43" text-anchor="middle" >128 frames
+</text>
 <defs>
 <clipPath id="clip-3">
 <rect x="343" y="128" width="75" height="57"/>
@@ -253,7 +254,7 @@
 <rect x="316" y="279" width="291" height="38" rx="15" fill="url(#tag)" stroke="none" stroke-width="1.5" />
 <text x="461" y="306" font-weight="700" font-size="28" fill="#0A1E43" text-anchor="middle" >Level 1: 64 frames</text>
 <rect x="896" y="282" width="242" height="31" rx="15" fill="#F0F5FD" stroke="#B5CBEB" stroke-width="1.2" />
-<text x="1017" y="305" font-weight="400" font-size="21.5" fill="#0A1E43" text-anchor="middle" >32 two-frame cells</text>
+<text x="1017" y="305" font-weight="400" font-size="21.5" fill="#0A1E43" text-anchor="middle" >32 frames</text>
 <defs>
 <clipPath id="clip-6">
 <rect x="343" y="328" width="75" height="57"/>
@@ -378,7 +379,7 @@
 <rect x="316" y="479" width="291" height="38" rx="15" fill="url(#tag)" stroke="none" stroke-width="1.5" />
 <text x="461" y="506" font-weight="700" font-size="28" fill="#0A1E43" text-anchor="middle" >Level 2: 32 frames</text>
 <rect x="896" y="482" width="242" height="31" rx="15" fill="#F0F5FD" stroke="#B5CBEB" stroke-width="1.2" />
-<text x="1017" y="505" font-weight="400" font-size="21.5" fill="#0A1E43" text-anchor="middle" >16 two-frame cells</text>
+<text x="1017" y="505" font-weight="400" font-size="21.5" fill="#0A1E43" text-anchor="middle" >16 frames </text>
 <defs>
 <clipPath id="clip-9">
 <rect x="343" y="528" width="75" height="57"/>

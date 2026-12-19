@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Dense VideoJev + context: the matched control for UHS's hybrid answering (run_uhs_vs_dense_lvbench.sh).
+# Dense VideoJev + context: the matched control for UHS's hybrid answering (run_uhs_schedules_lvbench.sh).
 # Reuses exp1's saved Dense-N level-0 distribution (no System 1 rerun) and answers with the same 32-frame split
 # as UHS-N hybrid: 16 frames at the 16 highest-scoring cells outside Dense's window + 16 spread over its window.
 # UHS-N shares this exact level 0, so the two differ only by what the zoom adds.
